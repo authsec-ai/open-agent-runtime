@@ -135,3 +135,14 @@ func TestOrdinary(t *testing.T) {
 		}
 	}
 }
+
+func TestShapeKeepsWorkerThroughABuild(t *testing.T) {
+	s := NewShape()
+	s.Hint(100, "key", "has LLM key variable", t0)
+	for i := 0; i < 3*shapeParents; i++ {
+		s.Skip(1000+i, t0.Add(time.Second))
+	}
+	if !s.Known(100) {
+		t.Fatal("ordinary parents pushed a possible agent out")
+	}
+}

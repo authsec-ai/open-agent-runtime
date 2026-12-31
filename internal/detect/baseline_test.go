@@ -84,7 +84,7 @@ func TestBaselineLearnsThenFlags(t *testing.T) {
 			n++
 		}
 	}
-	if n >= credPerWindow {
+	if n != credPerWindow { // four more by name, then one for the rest
 		t.Errorf("%d more credential reports in one window", n)
 	}
 }
@@ -243,5 +243,35 @@ func TestBaselineBounded(t *testing.T) {
 	}
 	if st, _ := os.Stat(path); st.Size() > maxState {
 		t.Fatalf("file of %d bytes would be refused", st.Size())
+	}
+}
+
+// Repeats of one new credential file must not use up the reports of others,
+// and one that was not reported must not become usual.
+func TestCredentialRepeatsHideNothing(t *testing.T) {
+	b, _ := LoadBaseline("", time.Hour)
+	in := Instance{PID: 1, Key: "a|dev", Name: "a"}
+	b.window(in, t0)
+	b.profiles[in.Key].Learnt = true
+	for i := 0; i < 50; i++ {
+		b.Credential(in, "~/.netrc", t0)
+	}
+	if b.Credential(in, "~/.aws/credentials", t0) == nil {
+		t.Error("a second new credential file was not reported")
+	}
+}
+
+// Programs that stay, or whose exit was missed, must not stop the counting.
+func TestStartedDoesNotFillUp(t *testing.T) {
+	b, _ := LoadBaseline("", time.Hour)
+	for i := 0; i < maxStarted; i++ {
+		b.Started(in, 1000+i, t0)
+	}
+	now := t0.Add(2 * time.Minute)
+	b.Tick(now)
+	b.Started(in, 9000, now)
+	b.Exited(in, 9000, now.Add(time.Second))
+	if b.live[in.PID].procs != 1 {
+		t.Fatal("not counted")
 	}
 }

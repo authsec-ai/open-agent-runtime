@@ -80,7 +80,7 @@ type window struct {
 	files     map[string]bool
 	overProcs bool
 	overFiles bool
-	creds     int
+	creds     map[string]bool   // new credential files reported
 	started   map[int]time.Time // pid -> when it was started
 }
 
@@ -278,6 +278,16 @@ func (b *Baseline) Credential(in Instance, path string, now time.Time) *Detectio
 		}
 		return nil
 	}
+	if w.creds[path] || len(w.creds) > credPerWindow {
+		return nil
+	}
+	w.creds[path] = true
+	if len(w.creds) > credPerWindow {
+		// Not named one by one, so not on the way to being usual either.
+		return &Detection{Rule: RuleBehaviourCred, Severity: Medium, PID: in.PID, Key: "more",
+			Title:    in.Name + " used many credential files it has not used before",
+			Evidence: []string{fmt.Sprintf("over %d within %s", credPerWindow, behaviourWindow), "latest: " + path}}
+	}
 	today := now.UTC().Format(time.DateOnly)
 	days := p.Pending[path]
 	if !slices.Contains(days, today) {
@@ -295,10 +305,6 @@ func (b *Baseline) Credential(in Instance, path string, now time.Time) *Detectio
 		p.Creds[path], b.dirty = now, true
 		return nil
 	}
-	if w.creds >= credPerWindow {
-		return nil
-	}
-	w.creds++
 	return &Detection{Rule: RuleBehaviourCred, Severity: Medium, PID: in.PID, Key: path,
 		Title:    in.Name + " used a credential file it has not used before",
 		Evidence: []string{"opened or tried to open " + path}}
@@ -315,6 +321,12 @@ func (b *Baseline) Stop(pid int) {
 // Tick closes the windows that are over.
 func (b *Baseline) Tick(now time.Time) {
 	for _, w := range b.live {
+		// Long-lived ones, and any whose exit was missed, must not fill it.
+		for pid, at := range w.started {
+			if now.Sub(at) >= shortLived {
+				delete(w.started, pid)
+			}
+		}
 		if now.Sub(w.start) >= behaviourWindow {
 			b.close(w)
 			b.reset(w, now)
@@ -352,7 +364,7 @@ func (b *Baseline) window(in Instance, now time.Time) *window {
 }
 
 func (b *Baseline) reset(w *window, now time.Time) {
-	w.start, w.procs, w.files, w.overProcs, w.overFiles, w.creds = now, 0, map[string]bool{}, false, false, 0
+	w.start, w.procs, w.files, w.overProcs, w.overFiles, w.creds = now, 0, map[string]bool{}, false, false, map[string]bool{}
 }
 
 // add makes room for a new profile. Learnt ones still in use are never

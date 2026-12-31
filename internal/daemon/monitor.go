@@ -100,7 +100,8 @@ type Monitor struct {
 
 	shape    *detect.Shape
 	baseline *detect.Baseline
-	project  map[int]string // agent top pid -> its project folder ("": none yet)
+	project  map[int]string    // agent top pid -> its project folder ("": none yet)
+	homes    map[string]string // user -> home directory
 }
 
 // NewMonitor returns a monitor writing records to out. llm maps LLM API
@@ -136,7 +137,7 @@ func NewMonitor(deps Deps, out func(events.Record), llm map[string]string) *Moni
 		checked: map[int]time.Time{}, seen: map[string]time.Time{}}
 	if deps.Detect {
 		m.fanout = detect.NewFanOut(detect.DefaultFanOutWindow, detect.DefaultFanOutThreshold)
-		m.shape, m.project = detect.NewShape(), map[int]string{}
+		m.shape, m.project, m.homes = detect.NewShape(), map[int]string{}, map[string]string{}
 		var note string
 		m.baseline, note = detect.LoadBaseline(deps.BaselinePath, deps.BaselineLearning)
 		if note != "" {

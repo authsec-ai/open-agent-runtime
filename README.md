@@ -662,7 +662,8 @@ and never under 60 short-lived programs or 40 files outside the project. The
 project is the git project, or folder, the agent works in; `/tmp` does not
 count, and an agent working in the home folder has no file count. A credential
 file not used while learning is reported each time (at most hourly) until it
-has been reported on 3 days. What is usual can grow to at most twice what was
+has been reported on 3 days; after 5 of them in 10 minutes, one report stands
+for the rest. What is usual can grow to at most twice what was
 learnt, and 10 minutes over the limit are never learnt from.
 
 The baseline is `baseline.json` beside `state.json`. Deleting it, with the

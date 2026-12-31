@@ -310,10 +310,12 @@ func (s *Shape) parent(pid int, now time.Time) *shapeParent {
 	p := s.parents[pid]
 	if p == nil {
 		if len(s.parents) >= shapeParents {
-			oldest, at := 0, time.Time{}
+			// Ordinary ones go first: a busy build must not push a possible
+			// agent out.
+			oldest, last := 0, (*shapeParent)(nil)
 			for id, q := range s.parents {
-				if at.IsZero() || q.seen.Before(at) {
-					oldest, at = id, q.seen
+				if last == nil || (q.ordinary && !last.ordinary) || (q.ordinary == last.ordinary && q.seen.Before(last.seen)) {
+					oldest, last = id, q
 				}
 			}
 			s.Forget(oldest)

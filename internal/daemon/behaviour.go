@@ -127,7 +127,12 @@ func (m *Monitor) behaviourFile(a *events.Agent, path string) {
 	}
 	home := ""
 	if m.deps.HomeOf != nil {
-		home = m.deps.HomeOf(a.User)
+		// Looked up once: it may ask a directory server, and this runs for
+		// every file opened.
+		if home, ok = m.homes[a.User]; !ok {
+			home = m.deps.HomeOf(a.User)
+			m.homes[a.User] = home
+		}
 	}
 	// Looked for until there is one: an agent may still be in "/" or the home
 	// folder when it first opens files.
