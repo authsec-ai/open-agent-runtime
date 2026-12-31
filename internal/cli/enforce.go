@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +49,8 @@ func newEnforceCmd() *cobra.Command {
   network   only the policy's destinations (nftables, per agent cgroup)
   commands  a denied program the agent starts is stopped at once
   files     logged for running agents; confined with 'open-agent-runtime run --enforce'
-  Claude    a PreToolUse hook decides each tool call ('enforce claude install')
+  tools     a hook decides each tool call before it runs ('enforce claude install',
+            'enforce tools install' for Codex, Gemini CLI, Copilot and Cursor)
 
 Policies are read from /etc/authsec/policies (or ./policies), and reloaded when
 they change.`,
@@ -65,6 +67,7 @@ they change.`,
 				return nil
 			}},
 		newEnforceClaudeCmd(),
+		newEnforceToolsCmd(),
 	)
 	return cmd
 }
@@ -311,10 +314,10 @@ func newEnforceClaudeCmd() *cobra.Command {
 				return err
 			}
 			b, _ := json.MarshalIndent(s, "", "  ")
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := enforce.MkdirReadable(filepath.Dir(path)); err != nil {
 				return ioErr(fmt.Errorf("%w (run with sudo)", err))
 			}
-			if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+			if err := enforce.WriteReadable(path, append(b, '\n')); err != nil {
 				return ioErr(fmt.Errorf("%w (run with sudo)", err))
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\n", path)
@@ -384,7 +387,11 @@ func claudeSettings(dir, bin string) (map[string]any, []string, string, error) {
 	}
 	var p *policy.Policy
 	if files, err := policy.LoadDir(abs); err == nil {
-		p, _ = policy.NewSet(files).For("claude-code")
+		if p, err = policy.NewSet(files).For("claude-code"); err != nil {
+			notes = append(notes, fmt.Sprintf("the claude-code policy has errors (%v): the hook blocks every tool call until it is fixed", err))
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, "", fmt.Errorf("the policies in %s cannot be read: %w", abs, err)
 	} else {
 		notes = append(notes, fmt.Sprintf("no policy folder at %s yet: the hook allows everything until there is one", abs))
 	}
@@ -412,13 +419,13 @@ func newHookCmd() *cobra.Command {
 		},
 	}
 	pre.Flags().StringVar(&dir, "dir", "", "policy folder (default /etc/authsec/policies, else ./policies)")
-	cmd.AddCommand(pre)
+	cmd.AddCommand(pre, newToolCallHookCmd())
 	return cmd
 }
 
 // runClaudeHook decides one tool call. Fail closed: a broken claude-code
-// policy denies (exit 2); a missing folder or policy allows (nothing to
-// enforce yet).
+// policy, or a folder that cannot be read, denies (exit 2); a missing folder or
+// policy allows (nothing to enforce yet).
 func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	if dir == "" {
 		dir = enforcementDir()
@@ -428,9 +435,16 @@ func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 		fmt.Fprintln(errOut, "Open Agent Runtime hook: unreadable tool call; blocked")
 		return &ExitError{Code: 2, Err: errors.New("unreadable hook input")}
 	}
+	agent := &events.Agent{ID: "claude-code", Name: "Claude Code", PID: os.Getppid()}
+	none := enforce.HookDecision{Decision: policy.Decision{Action: policy.Allow, Rule: "no policy"}, What: hin.ToolName}
 	files, err := policy.LoadDir(dir)
-	if err != nil {
-		return nil // no policy folder: nothing to enforce
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(errOut, "Open Agent Runtime: %s\n", unreadablePolicies(dir, err))
+		return &ExitError{Code: 2, Err: err}
+	}
+	if err != nil { // no policy folder: nothing to enforce
+		reportToolCall(agent, "claude-hook", hin.ToolName, hin.SessionID, none, false)
+		return nil
 	}
 	p, err := policy.NewSet(files).For("claude-code")
 	if err != nil {
@@ -438,20 +452,12 @@ func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 		return &ExitError{Code: 2, Err: err}
 	}
 	if p == nil {
+		reportToolCall(agent, "claude-hook", hin.ToolName, hin.SessionID, none, false)
 		return nil
 	}
 	home, _ := os.UserHomeDir()
 	d := enforce.DecideClaudeTool(p, hin, home)
-	if d.Action != policy.Allow {
-		agent := &events.Agent{ID: "claude-code", Name: "Claude Code", PID: os.Getppid()}
-		rec := &events.Record{Type: events.Decision, Kind: d.Kind, Action: d.Action, Rule: d.Rule, Agent: agent,
-			Enforced: p.Mode == policy.Enforce, Note: fmt.Sprintf("%s: %s", hin.ToolName, clipText(d.What, 300))}
-		if d.Kind == "file" {
-			rec.Path = d.What
-		}
-		// Best effort: the decision is made whether the daemon hears of it.
-		_, _ = control.Call(controlSocket(), control.Request{Op: control.OpReport, Record: rec}, 300*time.Millisecond)
-	}
+	reportToolCall(agent, "claude-hook", hin.ToolName, hin.SessionID, d, p.Mode == policy.Enforce)
 	if b := enforce.HookOutput(d, p.Mode); b != nil {
 		_, _ = out.Write(append(b, '\n'))
 	}

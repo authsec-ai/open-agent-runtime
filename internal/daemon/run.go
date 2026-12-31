@@ -561,15 +561,21 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 		return control.OK(map[string]any{"enforcement": eng.Status(), "agents": m.Agents()})
 	case control.OpReport:
 		r := req.Record
-		if r == nil || r.Type != events.Decision {
-			return control.Fail("report takes one decision record")
+		if r == nil || (r.Type != events.Decision && r.Type != events.ToolCall) {
+			return control.Fail("report takes one decision or tool call record")
 		}
-		if !reports.allow(peer.UID) {
+		// Calls that are let through have their own limit: an agent cannot
+		// use it up to keep a refusal out of the log.
+		limit := reports
+		if r.Type == events.ToolCall {
+			limit = toolCalls
+		}
+		if !limit.allow(peer.UID) {
 			return control.Fail("too many reports")
 		}
 		// Only what a hook or a sandbox decides is kept, clipped; who
 		// reported it is added, never taken from the record.
-		rec := events.Record{Time: time.Now(), Type: events.Decision, Source: reportSource(r.Source),
+		rec := events.Record{Time: time.Now(), Type: r.Type, Source: reportSource(r.Source), Tool: clean(r.Tool, 100), Session: clean(r.Session, 100),
 			Kind: clean(r.Kind, 20), Action: clean(r.Action, 20), Rule: clean(r.Rule, 200),
 			Path: clean(r.Path, 400), Note: clean(r.Note, 400)}
 		if r.Agent != nil {
@@ -589,7 +595,7 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 		if peer.Known {
 			by = fmt.Sprintf("reported by uid %d", peer.UID)
 			if pid, ok := reportVerified(rec, peer, m, sandboxes); ok {
-				rec.Enforced = r.Enforced
+				rec.Enforced = r.Enforced && r.Type == events.Decision
 				if rec.Agent != nil {
 					rec.Agent.PID = pid
 				}
@@ -727,8 +733,9 @@ type rateLimiter struct {
 }
 
 var (
-	reports  = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
-	refusals = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
+	reports   = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
+	refusals  = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
+	toolCalls = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
 )
 
 func (r *rateLimiter) allow(uid int) bool {
@@ -808,15 +815,21 @@ func reportVerified(rec events.Record, peer control.Peer, m *Monitor, sandboxes 
 		return 0, peer.Privileged() || sandboxes.runs(rec.Agent.ID, peer)
 	}
 	pid = m.Inside(peer.Lineage, rec.Agent.ID)
+	if pid == 0 && rec.Agent.ID == "cursor" {
+		// The editor and its command line have the same hook.
+		if pid = m.Inside(peer.Lineage, "cursor-agent"); pid != 0 {
+			rec.Agent.ID, rec.Agent.Name = "cursor-agent", "Cursor Agent"
+		}
+	}
 	return pid, pid != 0 || peer.Privileged()
 }
 
 // reportSource is who decided a reported record: the Claude Code hook (the
-// default, and what older clients send) or an OpenShell sandbox started by
-// `run --sandbox openshell`. Anything else is the hook's.
+// default, and what older clients send), another agent's hook, or an OpenShell
+// sandbox started by `run --sandbox openshell`. Anything else is the hook's.
 func reportSource(s string) string {
-	if s == "openshell" {
-		return "openshell"
+	if s == "openshell" || s == "agent-hook" {
+		return s
 	}
 	return "claude-hook"
 }

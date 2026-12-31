@@ -429,3 +429,36 @@ func TestStaleMemberIsNotTheAgents(t *testing.T) {
 }
 
 func (f *fakeEnforcer) FilesChecked(int) bool { return false }
+
+// Calls that are let through are logged as such, whatever they claim, and
+// cannot use up the limit of refusals.
+func TestToolCallReports(t *testing.T) {
+	h := newHarness(t)
+	h.m.Seed(h.snap)
+	h.add(50, 11, "open-agent-runt", "/usr/local/bin/open-agent-runtime")
+	eng := enforce.NewEngine(enforce.EngineConfig{})
+	var written []events.Record
+	peer := control.Peer{UID: 7001, PID: 50, Known: true, Lineage: []int{50, 11, 10}}
+	report := func(r events.Record) control.Response {
+		return handleCall(ctlCall{req: control.Request{Op: control.OpReport, Record: &r}, peer: peer}, eng, h.m, testSandboxes(),
+			func(r events.Record) { written = append(written, r) }, func() {})
+	}
+	call := events.Record{Type: events.ToolCall, Kind: "command", Action: "allow", Tool: "Bash\n", Session: "s", Enforced: true,
+		Source: "agent-hook", Agent: &events.Agent{ID: "claude-code"}}
+	if r := report(call); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if got := written[0]; got.Type != events.ToolCall || got.Enforced || got.Tool != "Bash " || got.Session != "s" || got.Source != "agent-hook" {
+		t.Errorf("%+v", got)
+	}
+	for i := 0; i < 200; i++ {
+		report(call)
+	}
+	if len(written) > 150 {
+		t.Errorf("%d calls logged at once", len(written))
+	}
+	call.Type, call.Action = events.Decision, "deny"
+	if r := report(call); !r.OK || !written[len(written)-1].Enforced {
+		t.Errorf("a refusal after a flood of calls: %+v", r)
+	}
+}

@@ -1,4 +1,4 @@
-# Enforcement formats: OpenShell and Claude Code
+# Enforcement formats: OpenShell and agent hooks
 
 Verified on 2026-11-13. Sources:
 - NVIDIA/OpenShell at 8606ee3b (v0.1.8): `crates/openshell-policy-schema`, `docs/how-it-works/policies/*`.
@@ -72,6 +72,30 @@ Each claim was read from the source and then checked by a second reviewer.
   - **Network allowlist:** `sandbox.network.allowedDomains` only prompts. It blocks only with `sandbox.network.strictAllowlist: true` or the managed `allowManagedDomainsOnly: true`.
   - **Sandbox escapes:** set `sandbox.allowUnsandboxedCommands: false`, otherwise Claude retries blocked commands outside the sandbox. Set `sandbox.failIfUnavailable: true`, otherwise commands run unsandboxed when bubblewrap or socat are missing.
   - **Tools outside the sandbox:** Read, Edit, Write, WebFetch, local MCP servers and hooks run outside Claude's sandbox. Permission rules and the hook cover them; OpenShell covers everything.
+
+## Tool-call hooks of Codex, Gemini CLI, Copilot and Cursor
+
+Checked on 2026-12-31. Codex 0.180.0, Gemini CLI 0.74.1 and Copilot CLI 1.0.129 were
+run against a scripted model; Codex's and Gemini CLI's source was read. **Cursor's
+format is from its documentation only** (docs.grok.com/build/agents-window/hooks).
+
+- **They fail open.** Each lets the call run when a hook times out or, except
+  Copilot, dies. The hook's command therefore ends in `|| { echo REASON >&2; exit 2; }`
+  and the program stops itself before the agent's timeout.
+  - Codex: exit 2 without text on stderr counts as a failed hook, and the call runs.
+    `"onFailure": "block"` also covers a timeout; its documentation does not mention it.
+  - Gemini CLI: a hook killed by a signal counts as exit 0.
+  - Cursor: `failClosed: true`, and then no output counts as a failure.
+- **Codex** (`PreToolUse`): `/etc/codex/hooks.json` is a managed source, so it needs no
+  trust prompt. An answer of `ask` lets the call run. A shell command
+  `[cd DIR &&] apply_patch <<EOF` is applied by Codex itself, so its files are read
+  from the patch. `write_stdin` and hosted tools have no hook.
+- **Gemini CLI** (`BeforeTool`): an MCP tool's server is in `mcp_context.server_name`;
+  the tool's name alone (`mcp_SERVER_TOOL`) is ambiguous.
+- **Copilot CLI**: `PreToolUse` (this spelling) sends Claude Code's tool names. Files in
+  `policy.d` cannot be switched off by a user.
+- **Cursor**: `preToolUse` does not name the MCP server and cannot ask, so commands,
+  MCP tools and file reads are decided in their own events.
 
 ## open-agent-runtime enforcement: what is and is not covered
 
