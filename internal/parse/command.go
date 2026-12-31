@@ -8,15 +8,14 @@ import (
 const (
 	// shellWord is one argument, quoted or not.
 	shellWord = `("(?:\\(?s:.)|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'|;&\\])+)`
-	// sameCommand is the text up to the next command. A line may go on after \,
-	// and what ends a command does not in quotes.
-	sameCommand = `(?:"(?:\\(?s:.)|[^"\\])*"|'[^']*'|[^|;&\n]|\\\n)*?`
+	// sameCommand is the text up to the next command. A line may go on after \.
+	sameCommand = `(?:[^|;&\n]|\\\n)*?`
 	// gap is the space between two arguments.
 	gap = `(?:\s|\\\n)`
 	// mongoShell is what tells the mongo shell from a host of that name. After
 	// the password --port does not: the server takes it too ("docker run
 	// --name mongo -p 1:1 mongo --port 1").
-	mongoShell = `(?:-u|--(?:username|host|authenticationDatabase|eval)\b|"mongodb(?:\+srv)?://[^"]*"|'mongodb(?:\+srv)?://[^']*'|["']?mongodb(?:\+srv)?://)`
+	mongoShell = `(?:-u|--(?:username|host|authenticationDatabase|eval)\b|["']?mongodb(?:\+srv)?://)`
 	mongoPort  = `(?:--port\b|` + mongoShell + `)`
 )
 
@@ -60,5 +59,68 @@ func Command(line string) string {
 	for _, s := range commandSecrets {
 		line = s.re.ReplaceAllString(line, s.with)
 	}
-	return strings.Join(Args(strings.Fields(Text(line))), " ")
+	return strings.Join(Args(strings.Fields(Text(pastQuotes(line)))), " ")
+}
+
+// pastQuotes finds the secrets that come after a quoted argument with one of
+// |;& in it, which does not end the command ("mongodb://h/?a=1&b=2" -p x).
+func pastQuotes(line string) string {
+	for _, s := range commandSecrets {
+		if !strings.Contains(s.re.String(), sameCommand) {
+			continue
+		}
+		masked, quoted := maskQuotes(line)
+		if masked == line {
+			break
+		}
+		var out []byte
+		last := 0
+		// The masked line only says where: it has the same length.
+		for _, m := range s.re.FindAllStringSubmatchIndex(masked, -1) {
+			if quoted[m[0]] {
+				continue // a script in quotes: its separators do end a command
+			}
+			if len(m) > 5 && m[4] >= 0 && line[m[4]] == '-' {
+				continue // the next option, which may hold the secret itself
+			}
+			out = append(out, line[last:m[0]]...)
+			out = s.re.ExpandString(out, s.with, line, m)
+			last = m[1]
+		}
+		line = string(append(out, line[last:]...))
+	}
+	return line
+}
+
+// maskQuotes replaces what would end a command, but stands in quotes, and says
+// which bytes stand in quotes. A quote that is never closed quotes nothing.
+func maskQuotes(line string) (string, []bool) {
+	b, quoted := []byte(line), make([]bool, len(line))
+	for i := 0; i < len(b); i++ {
+		if b[i] == '\\' {
+			i++
+			continue
+		}
+		if b[i] != '"' && b[i] != '\'' {
+			continue
+		}
+		end := i + 1
+		for end < len(b) && b[end] != b[i] {
+			if b[end] == '\\' && b[i] == '"' {
+				end++
+			}
+			end++
+		}
+		if end >= len(b) {
+			break
+		}
+		for k := i + 1; k < end; k++ {
+			quoted[k] = true
+			if strings.IndexByte("|;&\n", b[k]) >= 0 {
+				b[k] = '_'
+			}
+		}
+		i = end
+	}
+	return string(b), quoted
 }
