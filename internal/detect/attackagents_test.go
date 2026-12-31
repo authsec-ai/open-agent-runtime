@@ -13,7 +13,10 @@ func TestAttackAgent(t *testing.T) {
 	}{
 		{"PentAGI", Process{Comm: "pentagi", Exe: "/opt/pentagi/bin/pentagi", Args: []string{"/opt/pentagi/bin/pentagi"}}, "pentagi", High},
 		{"PentAGI, renamed in its folder", Process{Exe: "/opt/pentagi/bin/web", Args: []string{"web"}}, "pentagi", High},
-		{"PentAGI, renamed and moved", Process{Exe: "/srv/web", Args: []string{"web"}, EnvNames: []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST"}}, "pentagi", High},
+		{"PentAGI, renamed and moved", Process{Exe: "/srv/web", Args: []string{"web"}, EnvNames: []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST"}}, "pentagi", Medium},
+		{"docker from that shell", Process{Comm: "docker", Exe: "/usr/bin/docker", Args: []string{"docker", "compose", "up"}, EnvNames: []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST"}}, "pentagi", Medium},
+		{"a coding agent from that shell", Process{Comm: "claude", Exe: "/usr/bin/claude", Args: []string{"claude"}, EnvNames: []string{"CYBERSTRIKE_CONTAINER"}}, "cyberstrikeai", Medium},
+		{"PentAGI with its variables", Process{Exe: "/opt/pentagi/bin/pentagi", Args: []string{"pentagi"}, EnvNames: []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST"}}, "pentagi", High},
 		{"a shell with PentAGI's .env", Process{Comm: "bash", Exe: "/usr/bin/bash", EnvNames: []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST", "PENTAGI_IMAGE"}}, "pentagi", Medium},
 		{"HexStrike's server", Process{Comm: "python3", Exe: "/usr/bin/python3.12", Args: []string{"python3", "-u", "/opt/hx/hexstrike_server.py", "--port", "8888"}}, "hexstrike", High},
 		{"HexStrike's MCP client", Process{Exe: "/usr/bin/python3.12", Args: []string{"python3", "/x/hexstrike_mcp.py", "--server", "http://10.0.0.5:8888"}}, "hexstrike", High},
@@ -90,6 +93,21 @@ func TestToolsOfAttackAgents(t *testing.T) {
 		got, ok := OffensiveTool(strings.Fields(c.argv))
 		if ok != (c.want != "") || (ok && got != c.want) {
 			t.Errorf("%s: %q %v, want %q", c.argv, got, ok, c.want)
+		}
+	}
+}
+
+func TestCovered(t *testing.T) {
+	d := func(id, sev string) *Detection { return &Detection{AgentID: id, Severity: sev} }
+	// 1 <- 10 <- 11 <- 12, and 20 <- 21 <- 22
+	ppid := map[int]int{10: 1, 11: 10, 12: 11, 20: 1, 21: 20, 22: 21}
+	found := map[int]*Detection{
+		10: d("a", High), 11: d("a", Medium), 12: d("a", High),
+		20: d("a", Medium), 21: d("a", High), 22: d("b", High),
+	}
+	for pid, want := range map[int]bool{10: false, 11: true, 12: true, 20: false, 21: false, 22: false} {
+		if got := Covered(pid, found, func(p int) int { return ppid[p] }); got != want {
+			t.Errorf("%d: %v, want %v", pid, got, want)
 		}
 	}
 }

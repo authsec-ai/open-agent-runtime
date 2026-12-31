@@ -15,13 +15,14 @@ import (
 
 const detectionWindow = time.Hour
 
-// detection writes a detection record (once per rule and process per hour)
+// detection writes a detection record (once per rule, process and severity
+// per hour, so that one which turns high later is still reported)
 // and tells the daemon, which may quarantine the agent.
 func (m *Monitor) detection(d *detect.Detection, a *events.Agent) {
 	if d == nil {
 		return
 	}
-	if !m.once("x|"+d.Rule+"|"+strconv.Itoa(d.PID)+"|"+d.Key, detectionWindow) {
+	if !m.once("x|"+d.Rule+"|"+strconv.Itoa(d.PID)+"|"+d.Key+"|"+d.Severity, detectionWindow) {
 		return
 	}
 	r := events.Record{Time: m.deps.Now(), Type: events.Detection, Rule: d.Rule, Severity: d.Severity, Agent: a,
@@ -90,7 +91,10 @@ func (m *Monitor) sweepAttackAgents(snap *proc.Snapshot) {
 		dp.EnvNames, dp.Listen = p.EnvNames, listen[pid]
 		if d := detect.AttackAgent(dp); d != nil {
 			found[pid] = d
-			continue
+			if d.Severity == detect.High {
+				continue
+			}
+			// A medium sign must not hide that it is ARTEX.
 		}
 		// First without touching the filesystem: only a process that
 		// already looks like ARTEX (name, variables, ports, flags) gets its
@@ -99,14 +103,21 @@ func (m *Monitor) sweepAttackAgents(snap *proc.Snapshot) {
 		if detect.ARTEXProcess(dp, nil) == nil {
 			continue
 		}
-		if d := detect.ARTEXProcess(dp, ownedFile(p.UID)); d != nil {
+		if d := detect.ARTEXProcess(dp, ownedFile(p.UID)); d != nil && (found[pid] == nil || d.Severity == detect.High) {
 			d.Name = "ARTEX (AI pentest agent)"
 			found[pid] = d
 		}
 	}
+	parent := func(pid int) int {
+		if p := snap.Procs[pid]; p != nil {
+			return p.PPID
+		}
+		return 0
+	}
 	for pid, d := range found {
-		// Its own children inherit its variables: report the top one.
-		if parent := found[snap.Procs[pid].PPID]; parent != nil && parent.AgentID == d.AgentID {
+		// Its own children inherit its variables: report the top one,
+		// and a child only when it is more severe.
+		if detect.Covered(pid, found, parent) {
 			continue
 		}
 		m.attackAgent(d, snap.Procs[pid])

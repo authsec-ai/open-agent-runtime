@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -208,5 +209,37 @@ func TestAttackAgentsInMonitor(t *testing.T) {
 	}
 	if h.m.agents[60] == nil || h.m.agents[61] != nil || h.m.agents[62] == nil || h.m.agents[63] != nil {
 		t.Errorf("agents followed: %v", h.m.agents)
+	}
+}
+
+// A child is left out only when what is reported above it is as severe, and a
+// process that turns high after a medium report is reported again.
+func TestAttackAgentSeverityInSweep(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = nil
+	h.m.Seed(h.snap)
+	server := []string{"python3", "hexstrike_server.py"}
+	// A shell with the variable, and the server it starts.
+	h.add(70, 1, "bash", "/usr/bin/bash", "bash").EnvNames = []string{"HEXSTRIKE_PORT"}
+	h.add(71, 70, "python3", "/usr/bin/python3", server...).EnvNames = []string{"HEXSTRIKE_PORT"}
+	// A process that is only medium at first.
+	h.add(72, 1, "bash", "/usr/bin/bash", "bash").EnvNames = []string{"HEXSTRIKE_PORT"}
+	// A renamed ARTEX that inherited another agent's variable.
+	h.add(73, 1, "web", "/srv/web", "web").EnvNames = []string{"ARTEX_PG_DSN", "HEXSTRIKE_PORT"}
+	h.m.Reconcile(h.snap, false)
+	h.add(72, 1, "python3", "/usr/bin/python3", server...).EnvNames = []string{"HEXSTRIKE_PORT"}
+	h.m.Reconcile(h.snap, false)
+	h.m.Reconcile(h.snap, false)
+	var got []string
+	for _, r := range h.rule(detect.RuleAttackAgent) {
+		got = append(got, fmt.Sprintf("%d %s %v", r.PID, r.Severity, r.Agent != nil))
+	}
+	sort.Strings(got)
+	want := []string{"70 medium false", "71 high true", "72 high true", "72 medium false"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	if a := h.rule(detect.RuleARTEX); len(a) != 1 || a[0].PID != 73 || a[0].Severity != detect.High {
+		t.Errorf("renamed ARTEX: %+v", a)
 	}
 }

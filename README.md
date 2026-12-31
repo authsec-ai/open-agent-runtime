@@ -629,7 +629,7 @@ once for the first three.
 | Rule | Severity | What it means |
 |---|---|---|
 | `artex_present` | high | ARTEX, an autonomous AI penetration-testing agent, is here: by binary, variables, files, ports or containers, even when renamed |
-| `attack_agent` | high or medium | PentAGI, HexStrike AI, CyberStrikeAI or Cairn is here, by program, variable names or containers; medium when the sign is not certain. [What is covered and what is not](docs/notes/attack-agents.md) |
+| `attack_agent` | high or medium | PentAGI, HexStrike AI, CyberStrikeAI or Cairn is here, by program, variable names or containers; medium for a variable name alone or `cairn serve`. [What is covered and what is not](docs/notes/attack-agents.md) |
 | `offensive_tool` | high | an agent started an attack tool: nmap, sqlmap, nuclei, ffuf, hydra, msfconsole, and about 60 others |
 | `connection_fanout` | medium | an agent connected to 50 or more different destinations within a minute |
 | `possible_agent` | low | a process that is no known agent behaves like one (below) |
