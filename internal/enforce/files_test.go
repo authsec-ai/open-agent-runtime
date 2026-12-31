@@ -497,6 +497,46 @@ func TestFilesArming(t *testing.T) {
 	}
 }
 
+// What an ended agent left running keeps the rules made for that agent, whose
+// folder can no longer be looked up, also after the daemon was started again.
+func TestLeftoverKeepsItsFileRules(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	cg, running := newFakeCG(), true
+	daemon := func(on bool) {
+		c := env.e.cfg
+		if c.Cgroups = cg; !on {
+			c.Cgroups = nil
+		}
+		c.Alive = func(int) (uint64, bool) {
+			if !running {
+				return 0, false
+			}
+			return 7, true
+		}
+		env.e = NewEngine(c)
+	}
+	daemon(true)
+	env.run(t, filesDoc("enforce", "enforce", lists))
+	project := filepath.Join(env.home, "work")
+	if env.g.rule(t, project)&fileguard.ReadWrite == 0 {
+		t.Fatal("the project is not writable")
+	}
+	for name := range cg.groups {
+		cg.busy[name] = true
+	}
+	running, env.ctx = false, FileContext{}
+	env.sync(t)
+	daemon(false) // one that cannot enforce keeps what is saved
+	env.e.Tick()
+	env.g.rules, env.g.agents = map[uint32]map[fileguard.Key]fileguard.Rule{}, map[uint64]fileSetting{}
+	daemon(true)
+	env.e.SetPolicies(setOf(t, filesDoc("enforce", "enforce", lists)))
+	env.sync(t)
+	if env.mode() != fileguard.Enforce || env.g.rule(t, project)&fileguard.ReadWrite == 0 {
+		t.Errorf("after the restart: mode %d, project %v", env.mode(), env.g.rule(t, project))
+	}
+}
+
 func TestMountPoints(t *testing.T) {
 	old := mountInfo
 	defer func() { mountInfo = old }()

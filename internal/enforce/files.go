@@ -150,6 +150,9 @@ func (e *Engine) forgetContexts() {
 	for _, g := range append(e.groupList(), e.retired...) {
 		kept[g.top] = true
 	}
+	for _, g := range e.parked {
+		kept[g.Top] = true
+	}
 	for top, c := range e.files.contexts {
 		if !kept[top] && e.startOf(top) != c.Start {
 			delete(e.files.contexts, top)

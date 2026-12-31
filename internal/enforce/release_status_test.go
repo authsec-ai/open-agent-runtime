@@ -34,6 +34,7 @@ func TestReleaseOfWhatIsNotQuarantined(t *testing.T) {
 	if err := e.Flush(); err != nil {
 		t.Fatal(err)
 	}
+	before, _ := os.ReadFile(statePath)
 	for _, c := range []struct {
 		agent string
 		pid   int
@@ -45,7 +46,7 @@ func TestReleaseOfWhatIsNotQuarantined(t *testing.T) {
 	if st := e.Status(); len(st.Enforced) != 1 || st.Enforced[0].Quarantined {
 		t.Errorf("a release of nothing changed the enforcement: %+v", st.Enforced)
 	}
-	if _, err := os.Stat(statePath); err == nil {
+	if after, _ := os.ReadFile(statePath); string(after) != string(before) {
 		t.Error("a release of nothing wrote the quarantine state")
 	}
 	// A real quarantine is still lifted.
