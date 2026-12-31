@@ -406,6 +406,9 @@ func isMCP(p *proc.Process) bool {
 	return mcpWord.MatchString(p.Comm)
 }
 
+// IsMCP reports whether a process is an MCP server.
+func IsMCP(p *proc.Process) bool { return isMCP(p) }
+
 // mcpName picks the package or script that names an MCP server.
 func mcpName(args []string) string {
 	for _, a := range args[min(1, len(args)):] {

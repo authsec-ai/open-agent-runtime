@@ -1,0 +1,176 @@
+package daemon
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/authsec-ai/open-agent-runtime/internal/detect"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
+)
+
+// behaviourHarness is a harness with detections on.
+func behaviourHarness(t *testing.T, baseline string) *harness {
+	h := newHarness(t)
+	deps := h.m.deps
+	deps.Detect, deps.BaselinePath = true, baseline
+	deps.HomeOf = func(string) string { return "/home/dev" }
+	deps.OnThreat = func(r events.Record) {
+		if r.Severity == "high" {
+			t.Errorf("a high detection, which may quarantine: %+v", r)
+		}
+	}
+	h.m = NewMonitor(deps, func(r events.Record) { h.recs = append(h.recs, r) }, map[string]string{"160.79.104.10": "api.anthropic.com"})
+	return h
+}
+
+func (h *harness) rule(rule string) []events.Record {
+	var out []events.Record
+	for _, r := range h.of(events.Detection) {
+		if r.Rule == rule {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// spawn runs a tool that ends at once.
+func (h *harness) spawn(pid, ppid int, comm string) {
+	h.add(pid, ppid, comm, "/usr/bin/"+comm, comm)
+	h.m.Handle(sensor.Event{Type: sensor.Exec, PID: pid, PPID: ppid, Comm: comm})
+	delete(h.snap.Procs, pid)
+}
+
+func TestPossibleAgentByProcessShape(t *testing.T) {
+	tools := []string{"bash", "git", "grep", "cat", "curl"}
+	for _, c := range []struct {
+		name   string
+		parent string
+		above  string
+		env    []string
+		want   int
+	}{
+		{"a worker with a key", "worker", "systemd", []string{"OPENAI_API_KEY"}, 1},
+		{"a worker without any sign", "worker", "systemd", nil, 0},
+		{"a shell with a key", "bash", "zsh", []string{"OPENAI_API_KEY"}, 0},
+		{"make with a key", "make", "zsh", []string{"OPENAI_API_KEY"}, 0},
+		{"under a CI runner", "worker", "Runner.Worker", []string{"OPENAI_API_KEY"}, 0},
+		{"inside an agent", "worker", "claude", []string{"OPENAI_API_KEY"}, 0},
+	} {
+		h := behaviourHarness(t, "")
+		above := 1
+		switch c.above {
+		case "claude":
+			above = 10
+			h.m.Seed(h.snap)
+		case "systemd":
+		default:
+			h.add(6, 1, c.above, "/opt/"+c.above, c.above)
+			above = 6
+		}
+		h.add(50, above, c.parent, "/opt/x/"+c.parent, c.parent).EnvNames = c.env
+		for i := 0; i < 30; i++ {
+			h.spawn(100+i, 50, tools[i%len(tools)])
+			h.now = h.now.Add(40 * time.Second)
+		}
+		got := h.rule(detect.RulePossibleAgent)
+		if len(got) != c.want {
+			t.Errorf("%s: %d reports, want %d", c.name, len(got), c.want)
+			continue
+		}
+		if c.want > 0 {
+			if r := got[0]; r.Severity != "low" || r.Agent.PID != 50 || r.Agent.Confidence != "possible" || h.m.agents[50] != nil || h.tracked[50] {
+				t.Errorf("%s: it must be reported and not followed: %+v %+v", c.name, r, r.Agent)
+			}
+		}
+	}
+}
+
+// An agent loop that runs everything through a shell: the shell's own tools
+// make it diverse.
+func TestPossibleAgentThroughShells(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.add(50, 1, "worker", "/opt/x/worker", "worker").EnvNames = []string{"ANTHROPIC_API_KEY"}
+	inner := []string{"git", "grep", "cat", "curl"}
+	for i := 0; i < 20; i++ {
+		pid := 100 + 2*i
+		h.add(pid, 50, "bash", "/usr/bin/bash", "bash")
+		h.m.Handle(sensor.Event{Type: sensor.Exec, PID: pid, PPID: 50})
+		h.spawn(pid+1, pid, inner[i%len(inner)])
+		delete(h.snap.Procs, pid)
+		h.now = h.now.Add(40 * time.Second)
+	}
+	if got := h.rule(detect.RulePossibleAgent); len(got) != 1 || got[0].Agent.PID != 50 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestBehaviourInMonitor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "baseline.json")
+	h := behaviourHarness(t, path)
+	h.m.Seed(h.snap)
+	open := func(p string) { h.m.Handle(sensor.Event{Type: sensor.Open, PID: 10, Path: p}) }
+	run := func(n int) {
+		for i := 0; i < n; i++ {
+			pid := 1000 + i
+			h.add(pid, 10, "git", "/usr/bin/git", "git")
+			h.m.Handle(sensor.Event{Type: sensor.Exec, PID: pid, PPID: 10})
+			h.m.Handle(sensor.Event{Type: sensor.Exit, PID: pid})
+			delete(h.snap.Procs, pid)
+		}
+	}
+	for d := 0; d < 8; d++ {
+		for w := 0; w < 6; w++ {
+			h.now = h.now.Add(behaviourStep)
+			run(5)
+			open("/home/dev/.ssh/id_ed25519")
+			open("/work/api/.env")
+		}
+		h.now = h.now.Add(23 * time.Hour)
+	}
+	if n := len(h.of(events.Detection)); n != 0 {
+		t.Fatalf("%d detections while learning", n)
+	}
+	// The daemon restarts.
+	h.m.SaveBaseline(true)
+	old := h
+	h = behaviourHarness(t, path)
+	h.now = old.now.Add(time.Hour)
+	h.m.Seed(h.snap)
+	for i := 0; i < 200; i++ {
+		open(fmt.Sprintf("/work/api/src/%d.go", i)) // inside the project
+		open(fmt.Sprintf("/tmp/scratch/%d", i))
+	}
+	open("/work/api/.env")
+	if n := len(h.of(events.Detection)); n != 0 {
+		t.Fatalf("ordinary work was reported: %+v", h.of(events.Detection))
+	}
+	for i := 0; i < 100; i++ {
+		open(fmt.Sprintf("/home/dev/other/%d.txt", i))
+	}
+	run(100)
+	open("/home/dev/.aws/credentials")
+	open("/home/dev/.netrc") // a second new one in the same hour
+	for rule, want := range map[string]int{detect.RuleBehaviourFiles: 1, detect.RuleBehaviourProcs: 1, detect.RuleBehaviourCred: 2} {
+		if got := h.rule(rule); len(got) != want {
+			t.Errorf("%s: %d, want %d: %+v", rule, len(got), want, got)
+		}
+	}
+}
+
+func TestProjectFoundLater(t *testing.T) {
+	h := behaviourHarness(t, "")
+	cwd := "/"
+	h.m.deps.Cwd = func(int) string { return cwd }
+	h.m.Seed(h.snap)
+	h.m.Handle(sensor.Event{Type: sensor.Open, PID: 10, Path: "/etc/x"})
+	cwd = "/work/api"
+	h.m.Handle(sensor.Event{Type: sensor.Open, PID: 10, Path: "/etc/x"})
+	if h.m.project[10] != "/work/api" {
+		t.Fatalf("project %q", h.m.project[10])
+	}
+}
+
+const behaviourStep = 11 * time.Minute

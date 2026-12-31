@@ -3,7 +3,8 @@ package detect
 import "testing"
 
 func TestRules(t *testing.T) {
-	want := map[string]string{RuleARTEX: High, RuleOffensiveTool: High, RuleFanOut: Medium}
+	want := map[string]string{RuleARTEX: High, RuleOffensiveTool: High, RuleFanOut: Medium,
+		RulePossibleAgent: Low, RuleBehaviourProcs: Low, RuleBehaviourFiles: Low, RuleBehaviourCred: Medium}
 	rs := Rules()
 	if len(rs) != len(want) {
 		t.Fatalf("rules = %+v", rs)

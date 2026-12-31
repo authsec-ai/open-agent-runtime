@@ -1,6 +1,8 @@
 // Package detect finds offensive AI agents: ARTEX (an open-source LLM
 // pentest agent, github.com/BaaRai/ARTEX), agents that run offensive security
-// tools, and agents that connect to many destinations quickly (scanning).
+// tools, agents that connect to many destinations quickly (scanning),
+// possible agents seen by the shape of their process tree (shape.go), and
+// agents that leave their usual behaviour (baseline.go).
 //
 // Rules see names, paths, ports and flag names only. Evidence never carries
 // argument values, environment values or file contents.
@@ -13,9 +15,13 @@ import (
 
 // Rule ids.
 const (
-	RuleARTEX         = "artex_present"
-	RuleOffensiveTool = "offensive_tool"
-	RuleFanOut        = "connection_fanout"
+	RuleARTEX          = "artex_present"
+	RuleOffensiveTool  = "offensive_tool"
+	RuleFanOut         = "connection_fanout"
+	RulePossibleAgent  = "possible_agent"
+	RuleBehaviourProcs = "behaviour_processes"
+	RuleBehaviourFiles = "behaviour_files"
+	RuleBehaviourCred  = "behaviour_credential"
 )
 
 // Severities.
@@ -33,6 +39,9 @@ type Detection struct {
 	PID      int
 	AgentID  string
 	Evidence []string
+	// Key tells apart detections of one rule and process that are not
+	// repeats of each other.
+	Key string
 }
 
 // Process is what a rule sees of one process.
@@ -58,6 +67,14 @@ func Rules() []RuleInfo {
 			Description: "An AI agent started a scanner, fuzzer, password cracker, exploitation framework or tunnelling tool (nmap, sqlmap, nuclei, ffuf, hydra, msfconsole, chisel and others), directly or through sudo, env, timeout, a shell or an interpreter."},
 		{ID: RuleFanOut, Title: "Agent connected to many destinations quickly", Severity: Medium,
 			Description: "An AI agent connected to many distinct ip:port destinations within a short window, as a port or host scan does."},
+		{ID: RulePossibleAgent, Title: "Possible agent found by its process tree", Severity: Low,
+			Description: "A long-lived process that is not a known agent keeps starting short-lived tools, and has an LLM key variable, an MCP server or a connection to a model. Daemon with eBPF only."},
+		{ID: RuleBehaviourProcs, Title: "Agent started far more programs than usual", Severity: Low,
+			Description: "Short-lived programs within 10 minutes far over the agent's learnt level. Daemon with eBPF only."},
+		{ID: RuleBehaviourFiles, Title: "Agent opened far more files outside its project than usual", Severity: Low,
+			Description: "Files outside the agent's project within 10 minutes far over its learnt level. Daemon with eBPF only."},
+		{ID: RuleBehaviourCred, Title: "Agent used a credential file it had not used before", Severity: Medium,
+			Description: "A credential or key file that was not used while the agent's behaviour was learnt. Daemon with eBPF only."},
 	}
 }
 

@@ -35,7 +35,8 @@ func newDetectCmd() *cobra.Command {
   offensive_tool     a running agent started an attack tool (nmap, sqlmap, nuclei, ...)
 
 The daemon runs the same rules continuously (sudo open-agent-runtime daemon), adds
-connection fan-out (scanning), logs detections and can quarantine the agent
+connection fan-out (scanning), possible agents and departures from an agent's usual
+behaviour, logs detections and can quarantine the agent
 (--quarantine-threats). Exit code 1 when a high-severity detection is found.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

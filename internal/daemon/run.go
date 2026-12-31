@@ -48,6 +48,10 @@ type Options struct {
 	// agent on a high-severity detection (needs enforcement).
 	Detect            bool
 	QuarantineThreats bool
+	// BaselineLearning is how long an agent's behaviour is learnt before
+	// deviations are reported (0: detect.DefaultLearning). The baseline is
+	// kept beside StatePath.
+	BaselineLearning time.Duration
 	// SIEM receives every record of the types it forwards (siem.Open).
 	SIEM []Sink
 	// Tee receives every record (SIEM forwarding, control plane).
@@ -272,6 +276,7 @@ func Run(ctx context.Context, opt Options) error {
 	threats := make(chan events.Record, 16)
 	released := map[int]uint64{} // instances an admin released: pid -> start time
 	deps := Deps{Get: proc.Get, Parent: proc.Parent, Snapshot: proc.Take, HomeOf: homeOf, Detect: opt.Detect,
+		BaselinePath: filepath.Join(filepath.Dir(opt.StatePath), "baseline.json"), BaselineLearning: opt.BaselineLearning,
 		OnThreat: func(r events.Record) {
 			if opt.QuarantineThreats && r.Severity == "high" && r.Agent != nil {
 				select {
@@ -415,6 +420,7 @@ func Run(ctx context.Context, opt Options) error {
 				write(events.Record{Type: events.Sensor, Agent: r.Agent, Note: "could not quarantine after detection " + r.Rule + ": " + err.Error()})
 			}
 		case <-ctx.Done():
+			m.SaveBaseline(true)
 			write(events.Record{Type: events.Sensor, Note: "stopped; enforcement lifted"})
 			return nil
 		case ev, ok := <-evs:
@@ -489,6 +495,7 @@ func Run(ctx context.Context, opt Options) error {
 				}
 			}
 		case <-slow.C:
+			m.SaveBaseline(false)
 			listContainers()
 			for ip, h := range recognise.ResolveLLMHosts(ctx, nil) {
 				m.LearnLLM(ip, h)
