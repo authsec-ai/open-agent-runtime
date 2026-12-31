@@ -48,12 +48,12 @@ type Engine struct {
 	known   map[int]instance // running agent instances by top pid
 	groups  map[int]*group   // groups of running instances by top pid
 	retired []*group         // groups of stopped instances, removed once empty
-	forced  map[int]instance // run --enforce registrations (agent.ID is the policy)
+	forced  map[int]instance // run --enforce registrations (agent.ID is the policy; persisted)
 	// stays: instances started inside an enforced group, which they stay in
 	// under that group's policy (top pid -> group).
 	stays   map[int]*group
 	qAgents map[string]bool // quarantined agent ids (persisted)
-	qPIDs   map[int]bool    // quarantined instances
+	qPIDs   map[int]bool    // quarantined instances (persisted)
 	dns     map[string]map[string]time.Time
 
 	dirty      bool
@@ -292,6 +292,7 @@ func (e *Engine) AgentStarted(a events.Agent, parent int) {
 	start := e.startOf(a.PID)
 	if f, ok := e.forced[a.PID]; ok && f.start != 0 && start != 0 && f.start != start {
 		delete(e.forced, a.PID) // the pid was reused
+		e.saveState()
 	}
 	if g := e.groups[a.PID]; g != nil && g.start != start {
 		e.retire(a.PID)
@@ -314,11 +315,16 @@ func (e *Engine) AgentStarted(a events.Agent, parent int) {
 
 // AgentStopped forgets an instance; its group is removed once empty.
 func (e *Engine) AgentStopped(pid int) {
+	_, forced := e.forced[pid]
+	saved := forced || e.qPIDs[pid]
 	delete(e.known, pid)
 	delete(e.qPIDs, pid)
 	delete(e.forced, pid)
 	e.retire(pid)
 	delete(e.stays, pid)
+	if saved {
+		e.saveState()
+	}
 }
 
 func (e *Engine) retire(top int) {
@@ -355,8 +361,10 @@ func (e *Engine) Force(pid int, agentID string) error {
 	}
 	if err := e.evaluate(pid, true); err != nil {
 		delete(e.forced, pid)
+		e.saveState()
 		return err
 	}
+	e.saveState()
 	if err := e.Flush(); err != nil {
 		return err
 	}
@@ -392,8 +400,8 @@ func (e *Engine) Quarantine(agentID string, pid int) (int, error) {
 	}
 	if agentID != "" {
 		e.qAgents[agentID] = true
-		e.saveState()
 	}
+	e.saveState()
 	n := 0
 	var errs []string
 	for top, inst := range e.known {
@@ -454,11 +462,11 @@ func (e *Engine) Release(agentID string, pid int) (int, error) {
 	}
 	if agentID != "" {
 		delete(e.qAgents, agentID)
-		e.saveState()
 	}
 	if pid != 0 {
 		delete(e.qPIDs, pid)
 	}
+	e.saveState()
 	n := 0
 	var still []string
 	for top, inst := range e.known {
@@ -550,6 +558,9 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 		}
 		g = &group{agent: inst.agent, top: top, start: inst.start, name: name}
 		e.groups[top] = g
+		// A group an earlier daemon left is this one again: Tick must not
+		// thaw and remove it as the group of a stopped instance.
+		e.retired = slices.DeleteFunc(e.retired, func(o *group) bool { return o.name == name })
 	}
 	g.agent, g.policy = inst.agent, e.policyID(top)
 	pids := e.members(top)
@@ -1014,6 +1025,44 @@ func (e *Engine) Status() Status {
 type state struct {
 	QuarantinedAgents []string              `json:"quarantined_agents"`
 	Rehearsals        map[string]*rehearsal `json:"program_rehearsals,omitempty"`
+	// Processes, which mean nothing after a reboot (Boot differs).
+	Boot            string     `json:"boot,omitempty"`
+	QuarantinedPIDs []savedPID `json:"quarantined_pids,omitempty"`
+	Forced          []savedPID `json:"forced,omitempty"` // run --enforce; Agent is the policy
+}
+
+// savedPID is one process: its start time tells it from a later one that got
+// the same pid.
+type savedPID struct {
+	PID   int    `json:"pid"`
+	Start uint64 `json:"start"`
+	Agent string `json:"agent"`
+}
+
+func bootID() string {
+	b, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(b))
+}
+
+// restore takes back a saved process if it is still the one running.
+func (e *Engine) restore(s savedPID) (instance, bool) {
+	if s.PID <= 0 || s.Start == 0 || s.Agent == "" || e.startOf(s.PID) != s.Start {
+		return instance{}, false
+	}
+	inst := instance{agent: events.Agent{ID: s.Agent, Name: s.Agent, PID: s.PID}, start: s.Start}
+	if _, ok := e.known[s.PID]; !ok {
+		e.known[s.PID] = inst
+	}
+	return inst, true
+}
+
+func savedPIDs(m map[int]instance) []savedPID {
+	var out []savedPID
+	for pid, i := range m {
+		out = append(out, savedPID{PID: pid, Start: i.start, Agent: i.agent.ID})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
 }
 
 func (e *Engine) loadState() {
@@ -1034,6 +1083,19 @@ func (e *Engine) loadState() {
 				e.prog.rehearsals[id] = r
 			}
 		}
+		if s.Boot != bootID() {
+			return
+		}
+		for _, q := range s.QuarantinedPIDs {
+			if _, ok := e.restore(q); ok {
+				e.qPIDs[q.PID] = true
+			}
+		}
+		for _, f := range s.Forced {
+			if inst, ok := e.restore(f); ok {
+				e.forced[f.PID] = inst
+			}
+		}
 	}
 }
 
@@ -1049,6 +1111,13 @@ func (e *Engine) saveState() {
 	if len(e.prog.rehearsals) > 0 {
 		s.Rehearsals = e.prog.rehearsals
 	}
+	quarantined := map[int]instance{}
+	for pid := range e.qPIDs {
+		if k, ok := e.known[pid]; ok {
+			quarantined[pid] = k
+		}
+	}
+	s.Boot, s.QuarantinedPIDs, s.Forced = bootID(), savedPIDs(quarantined), savedPIDs(e.forced)
 	b, _ := json.MarshalIndent(s, "", "  ")
 	_ = os.MkdirAll(filepath.Dir(e.cfg.StatePath), 0o700)
 	tmp := e.cfg.StatePath + ".tmp"

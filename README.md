@@ -438,7 +438,7 @@ sudo open-agent-runtime release codex
 ```
 
 A quarantined agent is frozen and has no network. Quarantines survive a restart
-of the service. `release` lifts only the quarantine: the agent's policy stays
+of the service; one by pid ends with its process. `release` lifts only the quarantine: the agent's policy stays
 in force.
 
 ### Claude Code
@@ -680,7 +680,7 @@ program as an enrolled AuthSec host collector. See
 | `/etc/authsec/connect.json` | console connection, mode 0600 |
 | `/etc/claude-code/managed-settings.d/50-authsec.json` | the Claude Code hook |
 | `/var/lib/authsec/events.jsonl` | event log, mode 0600 |
-| `/var/lib/authsec/state.json` | quarantines and other state that survives restarts |
+| `/var/lib/authsec/state.json` | quarantines, `run --enforce` registrations and other state that survives restarts |
 | `/var/lib/authsec/console-policies/` | policies from the console |
 | `/run/authsec/control.sock` | how the commands talk to the service |
 
