@@ -51,6 +51,6 @@ process is listed beside its parent only when it is more severe.
   command lines are not in the list, and neither are tools as often used to
   defend (trivy, prowler, gdb). Use a policy's `commands` and `network`.
 - **Between two scans.** Without eBPF, an agent and the programs it starts are
-  found only at the next scan: one that ends before it is missed, and no files
-  are logged.
+  found only at the next scan: one that ends before it is missed, so is one
+  whose parent has ended by then (`nohup nmap ... &`), and no files are logged.
 - **macOS and Windows.** Reported only; nothing is quarantined there.
