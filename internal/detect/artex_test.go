@@ -148,7 +148,7 @@ func TestARTEXContainers(t *testing.T) {
 		{nil, nil},
 	}
 	for _, c := range cases {
-		d := ARTEXContainers(c.names)
+		d := ARTEXContainers(named(c.names))
 		if c.want == nil {
 			if d != nil {
 				t.Errorf("%v: unexpected %+v", c.names, d)
@@ -194,17 +194,17 @@ func fakeRuntimes(t *testing.T, installed map[string]bool, out map[string]string
 
 func TestContainers(t *testing.T) {
 	calls := fakeRuntimes(t, map[string]bool{"docker": true, "podman": true},
-		map[string]string{"docker": "artex-artex-1\n\nweb\n", "podman": "artex-pg\n"}, nil)
+		map[string]string{"docker": "artex-artex-1\tartex:latest\n\nweb\tnginx\n", "podman": "artex-pg\n"}, nil)
 	got := Containers()
-	if strings.Join(got, ",") != "artex-artex-1,web,artex-pg" {
+	if len(got) != 3 || got[0] != (Container{"artex-artex-1", "artex:latest"}) || got[1].Name != "web" || got[2] != (Container{"artex-pg", ""}) {
 		t.Fatalf("Containers = %v", got)
 	}
-	if len(*calls) != 2 || (*calls)[0] != "/usr/bin/docker ps --format {{.Names}}" {
+	if len(*calls) != 2 || (*calls)[0] != "/usr/bin/docker ps --format {{.Names}}\t{{.Image}}" {
 		t.Fatalf("calls = %v", *calls)
 	}
 
 	fakeRuntimes(t, map[string]bool{"podman": true}, map[string]string{"podman": "a\n"}, nil)
-	if got := Containers(); len(got) != 1 || got[0] != "a" {
+	if got := Containers(); len(got) != 1 || got[0].Name != "a" {
 		t.Fatalf("podman only = %v", got)
 	}
 
@@ -243,4 +243,11 @@ func TestRunCommandStopsAtTheDeadline(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("runCommand took %s after a 100ms deadline", d)
 	}
+}
+
+func named(names []string) (cs []Container) {
+	for _, n := range names {
+		cs = append(cs, Container{Name: n})
+	}
+	return cs
 }

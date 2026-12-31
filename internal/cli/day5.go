@@ -27,11 +27,13 @@ func newDetectCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "detect",
-		Short: "Look for offensive AI agents (ARTEX) and agents running attack tools, now",
+		Short: "Look for AI attack agents (ARTEX, PentAGI, HexStrike and others) and agents running attack tools, now",
 		Long: `One scan of this machine:
 
   artex_present      ARTEX (an autonomous AI pentest agent) by its binary, ARTEX_*
                      variables, ports, files or containers
+  attack_agent       PentAGI, HexStrike AI, CyberStrikeAI or Cairn, by program, variables
+                     or containers
   offensive_tool     a running agent started an attack tool (nmap, sqlmap, nuclei, ...)
 
 The daemon runs the same rules continuously (sudo open-agent-runtime daemon), adds
@@ -51,17 +53,22 @@ behaviour, logs detections and can quarantine the agent
 					listen[c.PID] = append(listen[c.PID], c.LocalPort)
 				}
 			}
-			artex := map[int]bool{}
+			attack := map[int]string{}
 			for pid, p := range snap.Procs {
-				if d := detect.ARTEXProcess(detect.Process{PID: pid, PPID: p.PPID, Comm: p.Comm, Exe: p.Exe, Args: p.Args, EnvNames: p.EnvNames, Listen: listen[pid]}, statExists); d != nil {
-					artex[pid] = true
+				dp := detect.Process{PID: pid, PPID: p.PPID, Comm: p.Comm, Exe: p.Exe, Args: p.Args, EnvNames: p.EnvNames, Listen: listen[pid]}
+				d := detect.ARTEXProcess(dp, statExists)
+				if d == nil {
+					d = detect.AttackAgent(dp)
+				}
+				if d != nil {
+					attack[pid] = d.AgentID
 					found = append(found, *d)
 				}
 			}
-			// Report the top-most ARTEX process only.
+			// Report the top-most process of each only.
 			kept := found[:0]
 			for _, d := range found {
-				if !artex[snap.Procs[d.PID].PPID] {
+				if attack[snap.Procs[d.PID].PPID] != d.AgentID {
 					kept = append(kept, d)
 				}
 			}
@@ -76,7 +83,11 @@ behaviour, logs detections and can quarantine the agent
 					}
 				}
 			}
-			if d := detect.ARTEXContainers(detect.Containers()); d != nil {
+			containers := detect.Containers()
+			if d := detect.ARTEXContainers(containers); d != nil {
+				found = append(found, *d)
+			}
+			for _, d := range detect.AttackAgentContainers(containers) {
 				found = append(found, *d)
 			}
 			rank := map[string]int{detect.High: 0, detect.Medium: 1, detect.Low: 2}

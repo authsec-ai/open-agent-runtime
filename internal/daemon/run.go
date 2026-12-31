@@ -392,7 +392,7 @@ func Run(ctx context.Context, opt Options) error {
 		evs, dns = s.Events(), s.DNS()
 	}
 	var dropped uint64
-	containers := make(chan []string, 1)
+	containers := make(chan []detect.Container, 1)
 	listContainers := func() {
 		if !opt.Detect {
 			return
@@ -407,8 +407,8 @@ func Run(ctx context.Context, opt Options) error {
 	listContainers()
 	for {
 		select {
-		case names := <-containers:
-			m.containerDetections(names)
+		case cs := <-containers:
+			m.containerDetections(cs)
 		case r := <-threats:
 			if start, ok := released[r.Agent.PID]; ok {
 				if now, alive := proc.StartTime(r.Agent.PID); alive && now == start {

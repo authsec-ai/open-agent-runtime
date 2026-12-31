@@ -39,6 +39,9 @@ func (m *Monitor) detectProcess(a *events.Agent, p *proc.Process) {
 	if a.User != "" && p.User != "" && a.User != p.User {
 		return
 	}
+	if d := attackAgentOf(p); d != nil && d.Severity == detect.High {
+		m.detection(d, a)
+	}
 	tool, ok := detect.OffensiveTool(p.Args)
 	if !ok && p.Comm != "" && len(p.Args) > 0 {
 		// A wrapper script or a link: the kernel's process name is the tool's.
@@ -62,10 +65,19 @@ func (m *Monitor) detectConnection(a *events.Agent, ip string, port int) {
 	}
 }
 
-// sweepARTEX looks for ARTEX among all processes (a renamed binary is still
-// found by its ARTEX_* variables, ports and files) and follows each top-most
-// ARTEX process as an agent.
-func (m *Monitor) sweepARTEX(snap *proc.Snapshot) {
+func attackAgentOf(p *proc.Process) *detect.Detection {
+	dp := detectProc(p)
+	dp.EnvNames = p.EnvNames
+	return detect.AttackAgent(dp)
+}
+
+// foundByDetection is the note of an agent a detection found, not a scan.
+const foundByDetection = "found by a detection"
+
+// sweepAttackAgents looks for ARTEX and other AI attack agents among all
+// processes (a renamed ARTEX is still found by its variables, ports and
+// files) and follows each top-most one as an agent.
+func (m *Monitor) sweepAttackAgents(snap *proc.Snapshot) {
 	listen := map[int][]int{}
 	for _, c := range snap.Conns {
 		if c.Listen {
@@ -74,7 +86,12 @@ func (m *Monitor) sweepARTEX(snap *proc.Snapshot) {
 	}
 	found := map[int]*detect.Detection{}
 	for pid, p := range snap.Procs {
-		dp := detect.Process{PID: pid, PPID: p.PPID, Comm: p.Comm, Exe: p.Exe, Args: p.Args, EnvNames: p.EnvNames, Listen: listen[pid]}
+		dp := detectProc(p)
+		dp.EnvNames, dp.Listen = p.EnvNames, listen[pid]
+		if d := detect.AttackAgent(dp); d != nil {
+			found[pid] = d
+			continue
+		}
 		// First without touching the filesystem: only a process that
 		// already looks like ARTEX (name, variables, ports, flags) gets its
 		// files checked. Ordinary processes are never stat'ed, and files
@@ -83,34 +100,45 @@ func (m *Monitor) sweepARTEX(snap *proc.Snapshot) {
 			continue
 		}
 		if d := detect.ARTEXProcess(dp, ownedFile(p.UID)); d != nil {
+			d.Name = "ARTEX (AI pentest agent)"
 			found[pid] = d
 		}
 	}
 	for pid, d := range found {
-		// ARTEX's own children inherit its variables: report the top one.
-		if _, parentToo := found[snap.Procs[pid].PPID]; parentToo {
+		// Its own children inherit its variables: report the top one.
+		if parent := found[snap.Procs[pid].PPID]; parent != nil && parent.AgentID == d.AgentID {
 			continue
 		}
-		root, followed := m.member[pid]
-		if followed && m.agents[root] != nil && m.agents[root].User != "" && snap.Procs[pid].User != "" && m.agents[root].User != snap.Procs[pid].User {
-			followed = false // a reused pid of another user: not the agent's process
-			delete(m.member, pid)
-		}
-		if !followed && d.Severity == detect.High {
-			p := snap.Procs[pid]
-			m.start(recognise.Agent{ID: "artex", Name: "ARTEX (AI pentest agent)", Role: recognise.RoleAgent,
-				Confidence: recognise.Known, Threat: true, PID: pid, User: p.User, Exe: p.Exe, Args: recognise.ScrubArgs(p.Args),
-				Started: p.Started, Evidence: d.Evidence}, "found by the ARTEX detection")
-			root = pid
-		}
-		m.detection(d, m.agents[root])
+		m.attackAgent(d, snap.Procs[pid])
 	}
 }
 
-// containerDetections reports ARTEX containers (the daemon lists them in
-// the background).
-func (m *Monitor) containerDetections(names []string) {
-	if d := detect.ARTEXContainers(names); d != nil {
+// attackAgent reports an attack agent. One found for certain is followed as
+// an agent; inside another agent (HexStrike as its MCP server) the
+// detection is that agent's.
+func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process) {
+	pid := p.PID
+	root, followed := m.member[pid]
+	if followed && m.agents[root] != nil && m.agents[root].User != "" && p.User != "" && m.agents[root].User != p.User {
+		followed = false // a reused pid of another user: not the agent's process
+		delete(m.member, pid)
+	}
+	if !followed && d.Severity == detect.High {
+		m.start(recognise.Agent{ID: d.AgentID, Name: d.Name, Role: recognise.RoleAgent,
+			Confidence: recognise.Known, Threat: true, PID: pid, User: p.User, Exe: p.Exe, Args: recognise.ScrubArgs(p.Args),
+			Started: p.Started, Evidence: d.Evidence}, foundByDetection)
+		root = pid
+	}
+	m.detection(d, m.agents[root])
+}
+
+// containerDetections reports the containers of attack agents (the daemon
+// lists them in the background).
+func (m *Monitor) containerDetections(cs []detect.Container) {
+	if d := detect.ARTEXContainers(cs); d != nil {
+		m.detection(d, nil)
+	}
+	for _, d := range detect.AttackAgentContainers(cs) {
 		m.detection(d, nil)
 	}
 }

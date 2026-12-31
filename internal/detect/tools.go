@@ -15,8 +15,23 @@ var offensiveTools = map[string]bool{
 	"crackmapexec": true, "netexec": true, "nxc": true, "responder": true,
 	"chisel": true, "ligolo": true,
 	"subfinder": true, "amass": true, "katana": true, "bbot": true,
+	// Started by HexStrike (hexstrike_server.py) or CyberStrikeAI (tools/).
+	// Left out: tools as often used to defend or debug (trivy, prowler,
+	// gdb, binwalk, tshark) and names too short to be sure of (x8, gau).
+	"rustscan": true, "fscan": true, "arp-scan": true, "nbtscan": true, "autorecon": true,
+	"wpscan": true, "wafw00f": true, "xsser": true, "jaeles": true, "arjun": true, "paramspider": true,
+	"dotdotpwn": true, "commix": true, "graphqlmap": true, "jwt_tool": true, "hakrawler": true, "waybackurls": true,
+	"dnsenum": true, "fierce": true, "theharvester": true, "recon-ng": true, "spiderfoot": true,
+	"enum4linux": true, "enum4linux-ng": true, "smbmap": true, "evil-winrm": true, "bloodhound-python": true,
+	"patator": true, "ophcrack": true, "hashpump": true, "searchsploit": true, "pacu": true, "kube-hunter": true,
+	"aircrack-ng": true, "aireplay-ng": true, "airodump-ng": true, "airmon-ng": true,
+	"linpeas": true, "linpeas_fat": true, "linpeas_small": true,
 	"httpx": true, // ProjectDiscovery's httpx only: see isPDHttpx
 }
+
+// commonWords are tools whose name someone may well give a script of their
+// own: "arjun.py" is not a match, the installed command "arjun" is.
+var commonWords = map[string]bool{"arjun": true, "fierce": true}
 
 // offensivePrefixes match tool families by name prefix (ligolo-ng builds,
 // Debian's impacket-* commands).
@@ -148,6 +163,9 @@ func lookup(base string, args []string, interpreted bool) (string, bool) {
 		return name, !interpreted && isPDHttpx(args)
 	}
 	if offensiveTools[name] {
+		if commonWords[name] && name != base {
+			return "", false
+		}
 		return name, !isHomonym(name, args)
 	}
 	for _, p := range offensivePrefixes {
@@ -294,6 +312,11 @@ func shellTool(args []string, depth int) (string, bool) {
 			return "", false
 		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
 		default:
+			// A script. Only one that is itself the tool: "nmap.sh" may be
+			// anybody's wrapper.
+			if name := stripScriptExt(baseName(a)); strings.HasPrefix(name, "linpeas") && offensiveTools[name] {
+				return name, true
+			}
 			return "", false
 		}
 	}

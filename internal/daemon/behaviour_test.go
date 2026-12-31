@@ -174,3 +174,39 @@ func TestProjectFoundLater(t *testing.T) {
 }
 
 const behaviourStep = 11 * time.Minute
+
+func TestAttackAgentsInMonitor(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = nil
+	h.m.Seed(h.snap)
+	exec := func(pid, ppid int, comm, exe string, args ...string) {
+		h.add(pid, ppid, comm, exe, args...)
+		h.m.Handle(sensor.Event{Type: sensor.Exec, PID: pid, PPID: ppid, Comm: comm, Path: exe})
+	}
+	// On its own: followed as an agent, at once, and reported once.
+	exec(60, 1, "python3", "/usr/bin/python3", "python3", "hexstrike_server.py")
+	// As Claude's MCP server: Claude's detection, no agent of its own.
+	exec(61, 10, "python3", "/usr/bin/python3", "python3", "/x/hexstrike_mcp.py")
+	// By its binary's name.
+	exec(62, 1, "pentagi", "/opt/pentagi/bin/pentagi", "pentagi")
+	// Not certain: reported by the sweep, not followed.
+	h.add(63, 1, "python3", "/usr/bin/python3", "python3", ".venv/bin/cairn", "serve")
+	h.m.Reconcile(h.snap, false)
+	h.m.Reconcile(h.snap, false)
+	got := h.rule(detect.RuleAttackAgent)
+	who := map[int]string{}
+	for _, r := range got {
+		id := ""
+		if r.Agent != nil {
+			id = r.Agent.ID
+		}
+		who[r.PID] = id + " " + r.Severity
+	}
+	want := map[int]string{60: "hexstrike high", 61: "claude-code high", 62: "pentagi high", 63: " medium"}
+	if len(got) != len(want) || fmt.Sprint(who) != fmt.Sprint(want) {
+		t.Fatalf("%v, want %v (%d records)", who, want, len(got))
+	}
+	if h.m.agents[60] == nil || h.m.agents[61] != nil || h.m.agents[62] == nil || h.m.agents[63] != nil {
+		t.Errorf("agents followed: %v", h.m.agents)
+	}
+}

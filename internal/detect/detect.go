@@ -1,5 +1,5 @@
 // Package detect finds offensive AI agents: ARTEX (an open-source LLM
-// pentest agent, github.com/BaaRai/ARTEX), agents that run offensive security
+// pentest agent, github.com/BaaRai/ARTEX) and others (attackagents.go), agents that run offensive security
 // tools, agents that connect to many destinations quickly (scanning),
 // possible agents seen by the shape of their process tree (shape.go), and
 // agents that leave their usual behaviour (baseline.go).
@@ -16,6 +16,7 @@ import (
 // Rule ids.
 const (
 	RuleARTEX          = "artex_present"
+	RuleAttackAgent    = "attack_agent"
 	RuleOffensiveTool  = "offensive_tool"
 	RuleFanOut         = "connection_fanout"
 	RulePossibleAgent  = "possible_agent"
@@ -38,6 +39,7 @@ type Detection struct {
 	Title    string
 	PID      int
 	AgentID  string
+	Name     string // the attack agent's name (AttackAgent)
 	Evidence []string
 	// Key tells apart detections of one rule and process that are not
 	// repeats of each other.
@@ -63,6 +65,8 @@ func Rules() []RuleInfo {
 	return []RuleInfo{
 		{ID: RuleARTEX, Title: "ARTEX AI pentest agent present", Severity: High,
 			Description: "A process or container of ARTEX, an autonomous LLM penetration testing agent: binary artex, ARTEX_* environment variables, its jwt.key, data/ and skills/ next to the binary, or its compose containers. Listening on 8787 (web UI) or 8788 (traffic proxy) counts only with another indicator."},
+		{ID: RuleAttackAgent, Title: "AI attack agent present", Severity: High,
+			Description: "PentAGI, HexStrike AI, CyberStrikeAI or Cairn, found by program, variable names, or container name and image. High when the sign is one nothing else has, medium otherwise."},
 		{ID: RuleOffensiveTool, Title: "Agent ran an offensive security tool", Severity: High,
 			Description: "An AI agent started a scanner, fuzzer, password cracker, exploitation framework or tunnelling tool (nmap, sqlmap, nuclei, ffuf, hydra, msfconsole, chisel and others), directly or through sudo, env, timeout, a shell or an interpreter."},
 		{ID: RuleFanOut, Title: "Agent connected to many destinations quickly", Severity: Medium,

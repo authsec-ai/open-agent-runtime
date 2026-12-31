@@ -212,7 +212,7 @@ func (m *Monitor) Seed(snap *proc.Snapshot) {
 		m.start(a, "running when the sensor started")
 	}
 	if m.deps.Detect {
-		m.sweepARTEX(snap)
+		m.sweepAttackAgents(snap)
 	}
 }
 
@@ -250,7 +250,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 		}
 	}
 	if m.deps.Detect {
-		m.sweepARTEX(snap)
+		m.sweepAttackAgents(snap)
 	}
 	// Forget dedupe keys and checks that have expired.
 	now := m.deps.Now()
@@ -417,6 +417,10 @@ func (m *Monitor) exec(ev sensor.Event) {
 	if sig != nil {
 		m.startProcess(p, sig, why)
 	} else if m.shape != nil {
+		if d := attackAgentOf(p); d != nil && d.Severity == detect.High {
+			m.attackAgent(d, p) // at once; the sweep finds the rest
+			return
+		}
 		m.spawned(p, ev)
 	}
 }
@@ -454,8 +458,12 @@ func (m *Monitor) start(a recognise.Agent, note string) {
 	}
 	m.out(events.Record{Time: m.deps.Now(), Type: events.AgentStarted, Agent: ref, PID: a.PID, Exe: a.Exe, Args: a.Args,
 		Via: a.Via, Version: a.Version, Evidence: a.Evidence, Threat: a.Threat, Note: note})
-	if m.deps.Detect && a.Threat && note != "found by the ARTEX detection" {
-		m.detection(&detect.Detection{Rule: detect.RuleARTEX, Severity: detect.High, PID: a.PID, AgentID: a.ID,
+	if m.deps.Detect && a.Threat && note != foundByDetection {
+		rule := detect.RuleAttackAgent
+		if a.ID == "artex" {
+			rule = detect.RuleARTEX
+		}
+		m.detection(&detect.Detection{Rule: rule, Severity: detect.High, PID: a.PID, AgentID: a.ID,
 			Title: a.Name + " is running", Evidence: a.Evidence}, ref)
 	}
 	if m.deps.Enforcer != nil {
