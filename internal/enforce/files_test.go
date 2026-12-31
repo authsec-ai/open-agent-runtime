@@ -73,6 +73,11 @@ type filesEnv struct {
 
 func newFilesEnv(t *testing.T, min time.Duration) *filesEnv {
 	t.Helper()
+	// On Linux the test's home is in /tmp, which every agent may write: its
+	// rule would make the ones tested here unnecessary.
+	rw := systemRW
+	systemRW = []string{"/dev"}
+	t.Cleanup(func() { systemRW = rw })
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +86,10 @@ func newFilesEnv(t *testing.T, min time.Duration) *filesEnv {
 		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Also when root runs the tests, a link in here is one an agent could make.
+	if err := os.Chmod(home, 0o777); err != nil {
+		t.Fatal(err)
 	}
 	env := &filesEnv{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), home: home, state: filepath.Join(t.TempDir(), "s.json"),
 		ctx: FileContext{Cwd: filepath.Join(home, "work")}}
