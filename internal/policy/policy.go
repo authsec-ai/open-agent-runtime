@@ -57,7 +57,11 @@ type Policy struct {
 	// none is left after expansion ({project} without a project): such a
 	// policy must not fall back to "no path lists, allow everything".
 	confined bool
+	source   string // the document it was parsed from
 }
+
+// Source is the document a policy was parsed from ("" for a generated one).
+func (p *Policy) Source() string { return p.source }
 
 // AgentRef names the agent a policy applies to: a recogniser id
 // (claude-code, codex, unknown, ...) or "*" for every agent without a policy.
@@ -183,6 +187,7 @@ func Parse(data []byte) (*Policy, []Issue) {
 	l := &lines{root.Content[0]}
 	issues := wholeNumberPorts(l)
 	issues = append(issues, p.validate(l)...)
+	p.source = string(data)
 	return &p, issues
 }
 
