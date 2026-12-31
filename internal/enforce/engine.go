@@ -251,6 +251,13 @@ func (e *Engine) Policy(agentID string) *policy.Policy {
 	return e.lastGood[policy.AnyAgent]
 }
 
+// unreadable reports a policy that is broken and was never usable since the
+// daemon started. An agent that was under it before stays blocked.
+func (e *Engine) unreadable(agentID string) bool {
+	_, err := e.set.For(agentID)
+	return err != nil && e.Policy(agentID) == nil
+}
+
 // policyFile is the file of the policy Policy returns for an agent ("" when
 // none), so status can say where an enforced policy came from.
 func (e *Engine) policyFile(agentID string) string {
@@ -668,11 +675,11 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 		_, err := e.cfg.Cgroups.Move(h.name, e.loose(h, e.members(top)))
 		return err
 	}
-	wantNet := q || forced || (h != nil && h.active) || (p != nil && p.Mode == policy.Enforce)
+	wantNet := q || forced || (h != nil && h.active) || (p != nil && p.Mode == policy.Enforce) || (g != nil && g.held && e.unreadable(e.policyID(top)))
 	wantExec := e.programsOn() && wantsPrograms(p)
 	if !wantNet && !wantExec {
 		if g != nil && (g.active || g.exec || g.quarantined) {
-			g.active, g.exec, g.quarantined, g.restored = false, false, false, false
+			g.active, g.exec, g.quarantined, g.restored, g.held = false, false, false, false, false
 			e.dirty = true
 		}
 		return nil

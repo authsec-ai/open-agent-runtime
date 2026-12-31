@@ -192,6 +192,44 @@ func TestRunningAgentTakesItsGroupBack(t *testing.T) {
 	})
 }
 
+// A policy file that is broken when the daemon starts lifts nothing from an
+// agent that was under it, until the file is usable again.
+func TestRunningAgentStaysHeldWhenThePolicyBreaks(t *testing.T) {
+	broken := strings.Replace(gooseEnforce, "mode: enforce", "mode: nonsense", 1)
+	monitor := strings.Replace(gooseEnforce, "mode: enforce", "mode: monitor", 1)
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		m := newMachine(t)
+		e := m.daemon(t, gooseEnforce)
+		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		for i := 0; i < 2; i++ { // also after a second restart
+			end(e)
+			e = m.daemon(t, broken)
+			e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+			e.SetPolicies(setOf(t, broken))
+			heldBy(t, "broken", e, 10, "goose")
+			if r := rulesOf(e, m.cg.in[10]); r == nil || !r.Quarantine {
+				t.Errorf("rules: %+v", r)
+			}
+		}
+		e.SetPolicies(setOf(t, monitor))
+		heldBy(t, "monitor", e, 10, "")
+		e.SetPolicies(setOf(t, gooseEnforce))
+		heldBy(t, "enforcing again", e, 10, "goose")
+		if r := rulesOf(e, m.cg.in[10]); r == nil || r.Quarantine {
+			t.Errorf("rules: %+v", r)
+		}
+
+		// One that was never enforced is not held.
+		m = newMachine(t)
+		e = m.daemon(t, monitor)
+		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		end(e)
+		e = m.daemon(t, broken)
+		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		heldBy(t, "never enforced", e, 10, "")
+	})
+}
+
 // An agent with a group of its own inside another's keeps the outer policy.
 func TestInnerGroupKeepsTheOuterPolicy(t *testing.T) {
 	ends(t, func(t *testing.T, end func(*Engine)) {

@@ -405,7 +405,9 @@ mcp_servers:                 # MCP servers it may load, by name
 - In `programs`, `*` matches within one folder and `**` at any depth.
 - Unknown keys are errors, so a typo cannot weaken a policy silently. A file
   with errors is not applied, and its agent does not fall back to the `"*"`
-  policy.
+  policy: the last usable version goes on. After a restart that version is no
+  longer known, so an agent that was enforced has no network at all until the
+  file is fixed. Its other rules are not checked during that time.
 
 ## Enforcement
 
