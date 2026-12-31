@@ -33,7 +33,7 @@ const (
 
 // Bounds. A reply that passes one is given up, never kept longer.
 const (
-	maxConns      = 256
+	maxConns      = 64 // each holds at most maxHeaders + maxLine apart from bodies
 	maxHeaders    = 16 << 10
 	maxLine       = 64 << 10  // one stream event; longer ones carry no call
 	maxBody       = 512 << 10 // a reply read whole (not streamed)

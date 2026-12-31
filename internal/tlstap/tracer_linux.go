@@ -275,10 +275,6 @@ func (t *tracer) attach(pid int, p *target) {
 			p.files[key] = true
 			continue
 		}
-		status, err := os.ReadFile(dir + "/status")
-		if err != nil || retprobeUnsafe(runtime.GOARCH, t.release, status) {
-			continue
-		}
 		p.files[key] = true
 		links, err := t.probe(pid, path, off)
 		if err != nil {

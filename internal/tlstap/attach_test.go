@@ -41,22 +41,20 @@ func TestSymbolOffsets(t *testing.T) {
 }
 
 func TestRetprobeUnsafe(t *testing.T) {
-	filtered, open := []byte("Name:\tx\nSeccomp:\t2\nSeccomp_filters:\t1\n"), []byte("Seccomp:\t0\n")
 	for _, c := range []struct {
 		arch, release string
-		status        []byte
 		want          bool
 	}{
-		{"amd64", "6.11.0-19-generic", filtered, true},
-		{"amd64", "6.13.4", filtered, true},
-		{"amd64", "6.13.4", open, false},
-		{"amd64", "6.8.0-45-generic", filtered, false},
-		{"amd64", "6.14.0", filtered, false},
-		{"amd64", "nonsense", filtered, true},
-		{"arm64", "6.11.0", filtered, false},
+		{"amd64", "6.11.0-19-generic", true},
+		{"amd64", "6.13.4", true},
+		{"amd64", "6.8.0-45-generic", false},
+		{"amd64", "6.14.0", false},
+		{"amd64", "5.15.0", false},
+		{"amd64", "nonsense", true},
+		{"arm64", "6.11.0", false},
 	} {
-		if got := retprobeUnsafe(c.arch, c.release, c.status); got != c.want {
-			t.Errorf("%s %s %q: %v", c.arch, c.release, c.status, got)
+		if got := retprobeUnsafe(c.arch, c.release); got != c.want {
+			t.Errorf("%s %s: %v", c.arch, c.release, got)
 		}
 	}
 }

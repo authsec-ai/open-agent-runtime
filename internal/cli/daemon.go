@@ -36,7 +36,7 @@ func newDaemonCmd() *cobra.Command {
 	var (
 		logPath, policies, siemTokenEnv string
 		noEBPF, noEnforce, noDetect     bool
-		noConnect                       bool
+		noConnect, linkTools            bool
 		collectorState                  string
 		quarantineThreats, siemInsecure bool
 		poll, minRehearsal, learning    time.Duration
@@ -88,7 +88,7 @@ func newDaemonCmd() *cobra.Command {
 		}
 		opts := daemon.Options{LogPath: logPath, PolicyDir: policies, NoEBPF: noEBPF, NoEnforce: noEnforce, Poll: poll,
 			Status: cmd.ErrOrStderr(), Detect: !noDetect, QuarantineThreats: quarantineThreats, SIEM: sinks, MinRehearsal: minRehearsal,
-			BaselineLearning: learning}
+			BaselineLearning: learning, LinkToolCalls: linkTools}
 		if collectorState != "" {
 			// A v2 collector (authsec-local): enrolled, synced through
 			// /api/iga/v2/agent-sync, policies delivered signed.
@@ -149,6 +149,7 @@ process table and logs agents and their connections, but not files.`,
 		c.Flags().StringArrayVar(&siemSpecs, "siem", nil, "forward records to a SIEM: syslog+udp|tcp|tls://host:port, webhook+https://..., splunk+https://host:8088 (repeatable)")
 		c.Flags().StringVar(&siemTokenEnv, "siem-token-env", "AUTHSEC_SIEM_TOKEN", "environment variable holding the SIEM token (the name, never the value)")
 		c.Flags().BoolVar(&siemInsecure, "siem-insecure", false, "do not verify the SIEM's TLS certificate (testing only)")
+		c.Flags().BoolVar(&linkTools, "link-tool-calls", false, "read the names of the tools a model asks for from agents' OpenSSL (never prompts or arguments) and link them to what the agents do (Linux, eBPF)")
 		c.Flags().BoolVar(&noConnect, "no-connect", false, "do not use the console connection saved by 'open-agent-runtime connect'")
 		c.Flags().StringVar(&collectorState, "collector-state", "", "run as the enrolled v2 collector kept in this folder (see 'open-agent-runtime collector')")
 	}
@@ -170,6 +171,7 @@ func newDaemonInstallCmd(logPath *string) *cobra.Command {
 		siemSpecs                   []string
 		tokenEnv                    string
 		quarantineThreats, noDetect bool
+		linkTools                   bool
 		minRehearsal, learning      time.Duration
 	)
 	c := &cobra.Command{
@@ -200,6 +202,9 @@ is stopped, and its options are kept unless you give options here.`,
 			if noDetect {
 				extra = append(extra, "--no-detect")
 			}
+			if linkTools {
+				extra = append(extra, "--link-tool-calls")
+			}
 			if minRehearsal != DefaultMinRehearsal {
 				if minRehearsal < 0 {
 					return usageErr("--min-rehearsal must not be negative")
@@ -216,6 +221,7 @@ is stopped, and its options are kept unless you give options here.`,
 	c.Flags().StringVar(&tokenEnv, "siem-token-env", "", "name of the token variable set in /etc/authsec/siem.env")
 	c.Flags().BoolVar(&quarantineThreats, "quarantine-threats", false, "quarantine an agent on a high-severity detection")
 	c.Flags().BoolVar(&noDetect, "no-detect", false, "turn off threat detections")
+	c.Flags().BoolVar(&linkTools, "link-tool-calls", false, "link the tools a model asks for to what agents do (see 'daemon --help')")
 	c.Flags().DurationVar(&learning, "baseline-learning", detect.DefaultLearning, "how long an agent's behaviour is learnt before deviations are reported")
 	c.Flags().DurationVar(&minRehearsal, "min-rehearsal", DefaultMinRehearsal, "how long a programs list must rehearse without a refusal before it is enforced")
 	return c

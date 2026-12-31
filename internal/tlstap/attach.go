@@ -5,7 +5,6 @@ package tlstap
 
 import (
 	"bufio"
-	"bytes"
 	"debug/elf"
 	"encoding/binary"
 	"io"
@@ -49,16 +48,12 @@ func libraries(maps io.Reader) []library {
 }
 
 // offsets returns the file offsets of the probed functions an ELF file
-// defines, or nil without both SSL_write and SSL_read.
+// exports, or nil without both SSL_write and SSL_read. Only the dynamic
+// symbols are read: a large program's full table would not fit the daemon's
+// memory limit.
 func offsets(f *elf.File) map[string]uint64 {
 	dyn, _ := f.DynamicSymbols()
-	out := defined(dyn, f.Progs)
-	if out == nil {
-		// Programs that carry OpenSSL inside may list it only here.
-		all, _ := f.Symbols()
-		out = defined(all, f.Progs)
-	}
-	return out
+	return defined(dyn, f.Progs)
 }
 
 func defined(syms []elf.Symbol, progs []*elf.Prog) map[string]uint64 {
@@ -90,10 +85,11 @@ func contains(list []string, s string) bool {
 }
 
 // retprobeUnsafe: on x86-64 kernels from 6.11, a return probe makes the
-// process use a system call that its own seccomp filter may answer by killing
-// it. Fixed in 6.14 (and in some stable releases, which cannot be told apart
-// by version). Such a process is not probed.
-func retprobeUnsafe(arch, release string, status []byte) bool {
+// process use a system call that a seccomp filter may answer by killing it,
+// also a filter installed after the probe. Fixed in 6.14 and in some stable
+// releases, which cannot be told apart by version, so on 6.11 to 6.13 (and on
+// a version that cannot be read) nothing is probed.
+func retprobeUnsafe(arch, release string) bool {
 	if arch != "amd64" {
 		return false
 	}
@@ -101,15 +97,7 @@ func retprobeUnsafe(arch, release string, status []byte) bool {
 	minor, _, _ := strings.Cut(rest, ".")
 	ma, err1 := strconv.Atoi(major)
 	mi, err2 := strconv.Atoi(strings.TrimRightFunc(minor, func(r rune) bool { return r < '0' || r > '9' }))
-	if err1 == nil && err2 == nil && (ma != 6 || mi < 11 || mi >= 14) {
-		return false
-	}
-	for _, line := range bytes.Split(status, []byte("\n")) {
-		if v, ok := bytes.CutPrefix(line, []byte("Seccomp:")); ok {
-			return string(bytes.TrimSpace(v)) != "0"
-		}
-	}
-	return false
+	return err1 != nil || err2 != nil || ma == 6 && mi >= 11 && mi < 14
 }
 
 // Kinds of a kernel record (enum kind in bpf/tls.c).
