@@ -92,6 +92,8 @@ func runOpenShell(cmd *cobra.Command, p *policy.Policy, id string, args []string
 	// The daemon, when it runs, shows the sandbox in the console.
 	box := control.Sandbox{Name: name, Runtime: "openshell", Agent: id, Image: o.image, Mode: string(p.Mode), Started: time.Now()}
 	reportSandbox(box)
+	started := box
+	relay.announce = func() { reportSandbox(started) }
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -284,6 +286,7 @@ type denialRelay struct {
 	local          *events.Writer
 	toDaemon       bool
 	report         func(events.Record) error // the daemon; tests replace it
+	announce       func()                    // tells the daemon of the sandbox again (nil: not needed)
 }
 
 func newDenialRelay(agent, sandbox string, errOut io.Writer) *denialRelay {
@@ -321,6 +324,11 @@ func (r *denialRelay) log(rec events.Record) {
 
 func (r *denialRelay) send(rec events.Record) {
 	if r.toDaemon {
+		if r.announce != nil {
+			// A daemon that restarted since has forgotten the sandbox, and
+			// would not take the report as its runner's.
+			r.announce()
+		}
 		if err := r.report(rec); err == nil {
 			return
 		}

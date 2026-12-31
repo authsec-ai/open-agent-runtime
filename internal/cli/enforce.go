@@ -656,7 +656,7 @@ func runEnforced(cmd *cobra.Command, args []string, o runOptions) error {
 			env[k] = v
 		}
 	}
-	job := confineJob{Sandbox: plan.Sandbox, Bin: bin, Args: args, Agent: id, Register: daemonUp, Env: scrubEnv(os.Environ())}
+	job := confineJob{Sandbox: plan.Sandbox, Bin: bin, Args: args, Agent: id, Register: daemonUp && !o.noDaemon, Env: scrubEnv(os.Environ())}
 	if o.isolate != "off" {
 		job.Hide = enforce.HideTargets(os.Getuid(), o.project, env)
 	}

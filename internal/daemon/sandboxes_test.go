@@ -8,8 +8,15 @@ import (
 	"github.com/authsec-ai/open-agent-runtime/internal/control"
 )
 
-func TestSandboxRegistry(t *testing.T) {
+// testSandboxes is a registry whose callers are all alive.
+func testSandboxes() *sandboxRegistry {
 	r := newSandboxRegistry()
+	r.start = func(pid int) (uint64, bool) { return uint64(pid), true }
+	return r
+}
+
+func TestSandboxRegistry(t *testing.T) {
+	r := testSandboxes()
 	now := time.Now()
 	alice := control.Peer{UID: 1000, PID: 10, Known: true}
 	bob := control.Peer{UID: 1001, PID: 11, Known: true}

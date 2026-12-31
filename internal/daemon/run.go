@@ -254,7 +254,7 @@ func Run(ctx context.Context, opt Options) error {
 
 	threats := make(chan events.Record, 16)
 	released := map[int]uint64{} // instances an admin released: pid -> start time
-	deps := Deps{Get: proc.Get, Snapshot: proc.Take, HomeOf: homeOf, Detect: opt.Detect,
+	deps := Deps{Get: proc.Get, Parent: proc.Parent, Snapshot: proc.Take, HomeOf: homeOf, Detect: opt.Detect,
 		OnThreat: func(r events.Record) {
 			if opt.QuarantineThreats && r.Severity == "high" && r.Agent != nil {
 				select {
@@ -511,6 +511,15 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 		if req.Sandbox == nil {
 			return control.Fail("sandbox takes one sandbox")
 		}
+		// An agent could otherwise announce a sandbox and report blocks in it.
+		if !req.Sandbox.Ended && !peer.Privileged() {
+			if a := m.Within(peer.Lineage); a != nil {
+				return control.Fail("sandbox: not taken from inside an agent (%s)", a.ID)
+			}
+			if len(peer.Lineage) >= proc.MaxLineage {
+				return control.Fail("sandbox: too many parent processes to tell who is asking")
+			}
+		}
 		rec, err := sandboxes.report(*req.Sandbox, peer, time.Now())
 		if err != nil {
 			return control.Fail("%v", err)
@@ -535,7 +544,7 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 			Kind: clean(r.Kind, 20), Action: clean(r.Action, 20), Rule: clean(r.Rule, 200),
 			Path: clean(r.Path, 400), Note: clean(r.Note, 400)}
 		if r.Agent != nil {
-			rec.Agent = &events.Agent{ID: clean(r.Agent.ID, 64), Name: clean(r.Agent.Name, 64), PID: r.Agent.PID}
+			rec.Agent = &events.Agent{ID: clean(r.Agent.ID, 64), Name: clean(r.Agent.Name, 64)}
 		}
 		if rec.Source == "openshell" {
 			// An OpenShell sandbox's denial names where the agent tried to go.
@@ -550,8 +559,11 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 		by := "not verified: reported by an unknown process"
 		if peer.Known {
 			by = fmt.Sprintf("reported by uid %d", peer.UID)
-			if reportVerified(rec, peer, m, sandboxes) {
+			if pid, ok := reportVerified(rec, peer, m, sandboxes); ok {
 				rec.Enforced = r.Enforced
+				if rec.Agent != nil {
+					rec.Agent.PID = pid
+				}
 			} else {
 				by = "not verified: " + by + ", from outside the agent"
 			}
@@ -565,19 +577,20 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 			return control.Fail("enforce_pid: a process may only enforce itself")
 		}
 		// A process already under a policy may not trade it for another
-		// agent's, which could allow more. Only root changes that.
-		if id, network, held := eng.Held(req.PID); held && !peer.Privileged() {
-			if id == req.Agent && network {
-				return control.OK(nil) // its rules apply already
+		// agent's, which could allow more, nor leave a quarantine. Only root
+		// changes that. Asking for the policy it has is fine: it gets its
+		// own group, and is under its rules before it is told so.
+		if id, quarantined, held := eng.Held(req.PID); held && !peer.Privileged() && (quarantined || id != req.Agent) {
+			// Their own limit: ordinary reports cannot use it up to hide this.
+			if refusals.allow(peer.UID) {
+				write(events.Record{Type: events.Decision, Kind: "agent", Action: "deny", PID: req.PID, Enforced: true, Source: "daemon",
+					Agent: &events.Agent{ID: id, Name: id},
+					Note:  fmt.Sprintf("asked to be moved to the policy of %s (uid %d)", clean(req.Agent, 64), peer.UID)})
 			}
-			if id != req.Agent {
-				if reports.allow(peer.UID) {
-					write(events.Record{Type: events.Decision, Kind: "agent", Action: "deny", PID: req.PID, Enforced: true, Source: "daemon",
-						Agent: &events.Agent{ID: id, Name: id},
-						Note:  fmt.Sprintf("asked to be moved to the policy of %s (uid %d)", clean(req.Agent, 64), peer.UID)})
-				}
-				return control.Fail("enforce_pid: this process is already under the policy of %s", id)
+			if quarantined {
+				return control.Fail("enforce_pid: this process is quarantined")
 			}
+			return control.Fail("enforce_pid: this process is already under the policy of %s", id)
 		}
 		if err := eng.Force(req.PID, req.Agent); err != nil {
 			return control.Fail("%v", err)
@@ -684,7 +697,10 @@ type rateLimiter struct {
 	last   map[int]time.Time
 }
 
-var reports = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
+var (
+	reports  = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
+	refusals = &rateLimiter{tokens: map[int]float64{}, last: map[int]time.Time{}}
+)
 
 func (r *rateLimiter) allow(uid int) bool {
 	const rate, burst = 20.0, 100.0
@@ -752,19 +768,18 @@ func foreignNamespaces() string {
 }
 
 // reportVerified checks a report's agent against what the daemon itself
-// knows. It does not make the report true: an agent can still misreport its
-// own decisions, but not another agent's.
-func reportVerified(rec events.Record, peer control.Peer, m *Monitor, sandboxes *sandboxRegistry) bool {
-	if peer.Privileged() {
-		return true
-	}
+// knows, and returns the pid of the agent it is about (0: unknown). It does not
+// make the report true: an agent can still misreport its own decisions, but
+// not another agent's.
+func reportVerified(rec events.Record, peer control.Peer, m *Monitor, sandboxes *sandboxRegistry) (pid int, ok bool) {
 	if rec.Agent == nil {
-		return false
+		return 0, peer.Privileged()
 	}
 	if rec.Source == "openshell" {
-		return sandboxes.runs(rec.Agent.ID, peer.UID)
+		return 0, peer.Privileged() || sandboxes.runs(rec.Agent.ID, peer)
 	}
-	return m.Inside(peer.PID, rec.Agent.ID)
+	pid = m.Inside(peer.Lineage, rec.Agent.ID)
+	return pid, pid != 0 || peer.Privileged()
 }
 
 // reportSource is who decided a reported record: the Claude Code hook (the

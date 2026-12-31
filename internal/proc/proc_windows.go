@@ -95,3 +95,11 @@ func startTime(pid int) (uint64, bool) {
 	}
 	return uint64(p.Started.Unix()), true
 }
+
+func parent(pid int) (int, bool) {
+	p, ok := get(pid)
+	if !ok {
+		return 0, false
+	}
+	return p.PPID, true
+}

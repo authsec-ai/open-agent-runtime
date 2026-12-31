@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
@@ -49,6 +50,11 @@ func (h *harness) add(pid, ppid int, comm, exe string, args ...string) *proc.Pro
 	p := &proc.Process{PID: pid, PPID: ppid, Comm: comm, Exe: exe, Args: args, User: "dev"}
 	h.snap.Procs[pid] = p
 	return p
+}
+
+// peer is a caller of the control socket, with its parents.
+func (h *harness) peer(uid, pid int) control.Peer {
+	return control.Peer{UID: uid, PID: pid, Known: true, Lineage: proc.LineageOf(pid, h.m.deps.Parent)}
 }
 
 func (h *harness) of(typ string) []events.Record {

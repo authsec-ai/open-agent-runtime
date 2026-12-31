@@ -115,9 +115,9 @@ func TestEngineEnforcesOnlyEnforceMode(t *testing.T) {
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw, Resolvers: []net.IP{net.ParseIP("127.0.0.53")}, Log: func(r events.Record) { logged = append(logged, r) },
 		Members: func(top int) []int { return map[int][]int{100: {100, 101}}[top] }})
 	e.SetPolicies(setOf(t, gooseEnforce, codexMonitor))
-	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, []int{100, 101})
-	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
-	e.AgentStarted(events.Agent{ID: "claude-code", PID: 300}, []int{300}) // no policy, no default
+	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, 0)
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
+	e.AgentStarted(events.Agent{ID: "claude-code", PID: 300}, 0) // no policy, no default
 	// Addresses learnt from DNS: exact, wildcard, denied and unrelated.
 	e.DNS("api.github.com", []net.IP{net.ParseIP("140.82.112.6")}, time.Minute)
 	e.DNS("cdn.example.org", []net.IP{net.ParseIP("93.184.216.34"), net.ParseIP("2606:2800::1")}, time.Minute)
@@ -166,7 +166,7 @@ func TestQuarantineFreezesPersistsAndReleases(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw, StatePath: statePath})
 	e.SetPolicies(setOf(t, codexMonitor))
-	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	if n, err := e.Quarantine("codex", 0); err != nil || n != 1 {
 		t.Fatalf("quarantine: %d %v", n, err)
 	}
@@ -176,7 +176,7 @@ func TestQuarantineFreezesPersistsAndReleases(t *testing.T) {
 	// A new engine (daemon restart) remembers; a new instance is quarantined.
 	e2 := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw, StatePath: statePath})
 	e2.SetPolicies(setOf(t, codexMonitor))
-	e2.AgentStarted(events.Agent{ID: "codex", PID: 300}, []int{300})
+	e2.AgentStarted(events.Agent{ID: "codex", PID: 300}, 0)
 	_ = e2.Flush()
 	if !cg.frozen["codex-300"] {
 		t.Error("restarted agent not quarantined after a daemon restart")
@@ -200,7 +200,7 @@ func TestBrokenPolicyKeepsLastGood(t *testing.T) {
 	cg, fw := newFakeCG(), &fakeFW{}
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw})
 	e.SetPolicies(setOf(t, gooseEnforce))
-	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, []int{100})
+	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, 0)
 	_ = e.Flush()
 	e.SetPolicies(setOf(t, strings.Replace(gooseEnforce, "mode: enforce", "mode: oops", 1)))
 	_ = e.Flush()
@@ -431,7 +431,7 @@ func TestDay4ReviewEngine(t *testing.T) {
 		Alive:          func(pid int) (uint64, bool) { s, ok := starts[pid]; return s, ok },
 		DestroySockets: func(p []int) (int, error) { destroyed = append(destroyed, p); return 2, nil }})
 	e.SetPolicies(setOf(t, codexMonitor, gooseEnforce))
-	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, nil)
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	// Quarantine of a monitor-mode agent moves its whole tree and closes
 	// its existing connections.
 	if n, err := e.Quarantine("codex", 0); n != 1 || err != nil {
@@ -467,7 +467,7 @@ func TestDay4ReviewEngine(t *testing.T) {
 	if err := e.Force(300, "goose"); err != nil {
 		t.Fatal(err)
 	}
-	e.AgentStarted(events.Agent{ID: "codex", PID: 300}, nil)
+	e.AgentStarted(events.Agent{ID: "codex", PID: 300}, 0)
 	if on, p := e.Enforcing(300, "codex"); !on || p == nil || p.Agent.ID != "goose" {
 		t.Errorf("forced policy lost: %v %+v", on, p)
 	}
@@ -495,7 +495,7 @@ mode: enforce
 network: {default: deny}
 `
 	e.SetPolicies(setOf(t, def))
-	e.AgentStarted(events.Agent{ID: "aider", PID: 50}, nil)
+	e.AgentStarted(events.Agent{ID: "aider", PID: 50}, 0)
 	_ = e.Flush()
 	e.SetPolicies(setOf(t, strings.Replace(def, "mode: enforce", "mode: oops", 1)))
 	if on, p := e.Enforcing(50, "aider"); !on || p == nil {
@@ -567,12 +567,12 @@ func TestHeldFollowsTheCgroup(t *testing.T) {
 	in := map[int]string{}
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw, GroupOf: func(pid int) string { return in[pid] }})
 	e.SetPolicies(setOf(t, gooseEnforce, codexMonitor))
-	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, nil)
-	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, nil)
+	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, 0)
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	in[101] = "goose-100"
 	for _, pid := range []int{100, 101} {
-		if id, network, held := e.Held(pid); !held || !network || id != "goose" {
-			t.Errorf("pid %d: %q %v %v", pid, id, network, held)
+		if id, quarantined, held := e.Held(pid); !held || quarantined || id != "goose" {
+			t.Errorf("pid %d: %q %v %v", pid, id, quarantined, held)
 		}
 	}
 	if _, _, held := e.Held(200); held {

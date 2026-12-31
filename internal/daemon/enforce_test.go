@@ -27,9 +27,9 @@ type fakeEnforcer struct {
 	names    map[string]string
 }
 
-func (f *fakeEnforcer) AgentStarted(a events.Agent, pids []int) { f.started = append(f.started, a) }
-func (f *fakeEnforcer) AgentStopped(int)                        {}
-func (f *fakeEnforcer) DNS(string, []net.IP, time.Duration)     {}
+func (f *fakeEnforcer) AgentStarted(a events.Agent, _ int)  { f.started = append(f.started, a) }
+func (f *fakeEnforcer) AgentStopped(int)                    {}
+func (f *fakeEnforcer) DNS(string, []net.IP, time.Duration) {}
 func (f *fakeEnforcer) Enforcing(int, string) (bool, *policy.Policy) {
 	return f.enforced, f.pol
 }
@@ -107,7 +107,7 @@ func TestControlPermissions(t *testing.T) {
 	m := NewMonitor(Deps{Get: func(int) (*proc.Process, bool) { return nil, false }}, func(events.Record) {}, nil)
 	var written []events.Record
 	write := func(r events.Record) { written = append(written, r) }
-	sandboxes := newSandboxRegistry()
+	sandboxes := testSandboxes()
 	call := func(req control.Request, peer control.Peer) control.Response {
 		return handleCall(ctlCall{req: req, peer: peer}, eng, m, sandboxes, write, func() {})
 	}
@@ -168,7 +168,7 @@ func TestReportsFromOutsideTheAgentAreNotVerified(t *testing.T) {
 	h.add(50, 11, "open-agent-runt", "/usr/local/bin/open-agent-runtime") // the hook: below Claude Code's child
 	h.add(60, 5, "python3", "/usr/bin/python3")                           // the user's shell, not the agent
 	eng := enforce.NewEngine(enforce.EngineConfig{})
-	boxes := newSandboxRegistry()
+	boxes := testSandboxes()
 	var written []events.Record
 	report := func(peer control.Peer, source, agent string) events.Record {
 		t.Helper()
@@ -180,7 +180,7 @@ func TestReportsFromOutsideTheAgentAreNotVerified(t *testing.T) {
 		}
 		return written[len(written)-1]
 	}
-	peer := func(uid, pid int) control.Peer { return control.Peer{UID: uid, PID: pid, Known: true} }
+	peer := h.peer
 	verified := func(r events.Record) bool { return r.Enforced && !strings.Contains(r.Note, "not verified") }
 
 	if r := report(peer(1000, 50), "", "claude-code"); !verified(r) {
@@ -249,7 +249,7 @@ network: {default: allow}
 	var written []events.Record
 	force := func(uid, pid int, agent string) control.Response {
 		return handleCall(ctlCall{req: control.Request{Op: control.OpEnforcePID, PID: pid, Agent: agent}, peer: control.Peer{UID: uid, PID: pid, Known: true}},
-			eng, h.m, newSandboxRegistry(), func(r events.Record) { written = append(written, r) }, func() {})
+			eng, h.m, testSandboxes(), func(r events.Record) { written = append(written, r) }, func() {})
 	}
 	for _, pid := range []int{10, 11} { // the agent, and its child
 		if r := force(1000, pid, "loose"); r.OK || !strings.Contains(r.Error, "already under the policy of claude-code") {
@@ -277,8 +277,8 @@ network: {default: allow}
 }
 
 func TestControlSocketRoundTrip(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("peer credentials are Linux only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no peer credentials here")
 	}
 	dir, err := os.MkdirTemp("", "ctl")
 	if err != nil {
@@ -289,7 +289,7 @@ func TestControlSocketRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go control.Serve(ctx, path, func(req control.Request, peer control.Peer) control.Response {
-		return control.OK(map[string]any{"op": req.Op, "uid": peer.UID, "pid": peer.PID, "known": peer.Known})
+		return control.OK(map[string]any{"op": req.Op, "uid": peer.UID, "pid": peer.PID, "known": peer.Known, "lineage": peer.Lineage})
 	})
 	var resp control.Response
 	for i := 0; i < 50; i++ {
@@ -302,14 +302,18 @@ func TestControlSocketRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Op    string
-		UID   int
-		PID   int
-		Known bool
+		Op      string
+		UID     int
+		PID     int
+		Known   bool
+		Lineage []int
 	}
 	_ = json.Unmarshal(resp.Data, &got)
 	if got.Op != "status" || !got.Known || got.UID != os.Getuid() || got.PID != os.Getpid() {
 		t.Errorf("peer = %+v", got)
+	}
+	if len(got.Lineage) < 2 || got.Lineage[0] != os.Getpid() || got.Lineage[1] != os.Getppid() {
+		t.Errorf("lineage = %v, want %d, %d, ...", got.Lineage, os.Getpid(), os.Getppid())
 	}
 	if st, _ := os.Stat(path); st.Mode().Perm() != 0o666 {
 		t.Errorf("socket mode %v", st.Mode().Perm())
