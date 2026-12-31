@@ -169,14 +169,11 @@ func (e *Engine) restoreGroup(s savedGroup) *group {
 }
 
 // recheck puts a restored group under rules if it is quarantined, or was
-// under them and its policy still asks for that. A broken policy file never
-// lifts them.
+// under them and its policy still asks for that (one of run --enforce: is
+// still there). A broken policy file never lifts them.
 func (e *Engine) recheck(g *group) {
-	enforced := g.forced
-	if !enforced {
-		p, err := e.set.For(g.policy)
-		enforced = err != nil || (p != nil && p.Mode == policy.Enforce)
-	}
+	p, err := e.set.For(g.policy)
+	enforced := err != nil || (p != nil && (g.forced || p.Mode == policy.Enforce))
 	g.active = g.quarantined || (g.held && enforced)
 	e.dirty = true
 }
@@ -577,7 +574,7 @@ func (e *Engine) Quarantined(agentID string, pid int) bool {
 			return true
 		}
 	}
-	return false
+	return slices.ContainsFunc(e.parked, func(s savedGroup) bool { return s.Quarantined && s.names(agentID, pid) })
 }
 
 // Release lifts a quarantine (by id or pid). An instance still quarantined
@@ -634,6 +631,19 @@ func (e *Engine) Release(agentID string, pid int) (int, error) {
 				e.recheck(g)
 			}
 			e.dirty = true
+		}
+	}
+	// The same for the groups that wait for a daemon that enforces: it must not
+	// find them quarantined.
+	for i := range e.parked {
+		s := &e.parked[i]
+		_, running := e.known[s.Top]
+		if !s.Quarantined || !s.names(agentID, pid) || (running && e.quarantinedInst(s.Top)) {
+			continue
+		}
+		s.Quarantined = false
+		if !running {
+			n++
 		}
 	}
 	var err error
@@ -1089,9 +1099,11 @@ type Status struct {
 	// PolicyFiles: agent id -> the file its policy was loaded from.
 	PolicyFiles map[string]string `json:"policy_files,omitempty"`
 	Enforced    []GroupStatus     `json:"enforced"`
-	Quarantined []string          `json:"quarantined_agents"`
-	Programs    []ProgramStatus   `json:"programs,omitempty"`
-	LastError   string            `json:"last_error,omitempty"`
+	// Leftovers is what ended agents left running and is still held.
+	Leftovers   []GroupStatus   `json:"leftovers,omitempty"`
+	Quarantined []string        `json:"quarantined_agents"`
+	Programs    []ProgramStatus `json:"programs,omitempty"`
+	LastError   string          `json:"last_error,omitempty"`
 }
 
 // GroupStatus is one enforced instance.
@@ -1152,6 +1164,16 @@ func (e *Engine) Status() Status {
 			Quarantined: h.quarantined, Allowed: len(r.Allow), ProgramsOnly: !h.active,
 			PolicyFile: e.policyFile(id), DefaultAllow: r.DefaultAllow, Denied: len(r.Deny)})
 	}
+	for _, g := range e.retired {
+		if !g.active && !g.exec && !g.quarantined {
+			continue
+		}
+		r := rules[g.name]
+		s.Leftovers = append(s.Leftovers, GroupStatus{Agent: g.agent, Group: g.name, Policy: g.policy,
+			Quarantined: g.quarantined, Forced: g.forced, Allowed: len(r.Allow), ProgramsOnly: !g.active,
+			PolicyFile: e.policyFile(g.policy), DefaultAllow: r.DefaultAllow, Denied: len(r.Deny)})
+	}
+	sort.Slice(s.Leftovers, func(i, j int) bool { return s.Leftovers[i].Group < s.Leftovers[j].Group })
 	s.Programs = e.programStatus()
 	sort.Slice(s.Enforced, func(i, j int) bool { return s.Enforced[i].Group < s.Enforced[j].Group })
 	for id := range e.qAgents {
@@ -1184,6 +1206,11 @@ type savedGroup struct {
 	Exec        bool   `json:"exec,omitempty"`
 	Quarantined bool   `json:"quarantined,omitempty"`
 	Forced      bool   `json:"forced,omitempty"`
+}
+
+// names reports whether a release of (agentID, pid) means this group.
+func (s savedGroup) names(agentID string, pid int) bool {
+	return (agentID != "" && s.Agent == agentID) || (pid != 0 && s.Top == pid)
 }
 
 // savedGroups are the groups something is known about, by name.
@@ -1252,7 +1279,11 @@ func (e *Engine) loadState() []savedGroup {
 		return nil
 	}
 	var s state
-	if json.Unmarshal(b, &s) == nil {
+	if err := json.Unmarshal(b, &s); err != nil {
+		aside := e.cfg.StatePath + ".broken"
+		_ = os.Rename(e.cfg.StatePath, aside)
+		e.cfg.Log(events.Record{Type: events.Sensor, Note: fmt.Sprintf("the saved state cannot be read (%v): quarantines and what ended agents left running are not known any more; the file is kept as %s", err, aside)})
+	} else {
 		for _, id := range s.QuarantinedAgents {
 			e.qAgents[id] = true
 		}

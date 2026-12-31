@@ -2,6 +2,7 @@ package enforce
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -153,8 +154,9 @@ func TestLeftoversFollowThePolicyOfNow(t *testing.T) {
 
 func TestForcedLeftoversStayHeld(t *testing.T) {
 	ends(t, func(t *testing.T, end func(*Engine)) {
+		monitor := strings.Replace(gooseEnforce, "mode: enforce", "mode: monitor", 1)
 		m := newMachine(t)
-		e := m.daemon(t, codexLoose)
+		e := m.daemon(t, monitor)
 		if err := e.Force(10, "goose"); err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +165,18 @@ func TestForcedLeftoversStayHeld(t *testing.T) {
 		delete(m.starts, 10)
 		e.Tick()
 		end(e)
-		heldBy(t, "leftover of run --enforce", m.daemon(t, codexLoose), 11, "goose")
+		e = m.daemon(t, monitor)
+		heldBy(t, "leftover of run --enforce", e, 11, "goose")
+		if l := e.Status().Leftovers; len(l) != 1 || l[0].Policy != "goose" || !l[0].Forced || l[0].Group != m.cg.in[11] {
+			t.Errorf("status: %+v", l)
+		}
+		// Without a policy there is nothing to hold it to.
+		end(e)
+		e = m.daemon(t, codexLoose)
+		heldBy(t, "policy removed", e, 11, "")
+		if l := e.Status().Leftovers; len(l) != 0 {
+			t.Errorf("status: %+v", l)
+		}
 	})
 }
 
@@ -280,4 +293,64 @@ func TestStateKeptWhileEnforcementIsOff(t *testing.T) {
 	off := NewEngine(EngineConfig{StatePath: m.state})
 	off.saveState()
 	heldBy(t, "after a start without enforcement", m.daemon(t, gooseEnforce), 11, "goose")
+}
+
+// A release while the service runs without enforcement holds: the next daemon
+// that enforces must not find the quarantine again.
+func TestReleaseWhileEnforcementIsOff(t *testing.T) {
+	for _, by := range []struct {
+		name  string
+		ended bool // the agent ended and left pid 11 running
+		id    string
+		pid   int
+	}{{"id", false, "goose", 0}, {"pid", false, "", 10}, {"id, agent ended", true, "goose", 0}, {"pid, agent ended", true, "", 10}} {
+		t.Run(by.name, func(t *testing.T) {
+			m := newMachine(t)
+			e := m.daemon(t)
+			e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+			if _, err := e.Quarantine(by.id, by.pid); err != nil {
+				t.Fatal(err)
+			}
+			left := 10
+			if by.ended {
+				left = 11
+				m.cg.in[11], m.starts[11] = m.cg.in[10], 1111
+				delete(m.cg.in, 10)
+				delete(m.starts, 10)
+				e.Tick()
+			}
+			off := NewEngine(EngineConfig{StatePath: m.state, Alive: func(pid int) (uint64, bool) { s, ok := m.starts[pid]; return s, ok }})
+			off.SetPolicies(setOf(t))
+			if !by.ended {
+				off.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+			}
+			if n, err := off.Release(by.id, by.pid); n != 1 || err != nil {
+				t.Errorf("release: %d, %v", n, err)
+			}
+			e = m.daemon(t)
+			if !by.ended {
+				e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+			}
+			m.frozen(t, "released", left, false)
+			if _, err := e.Release(by.id, by.pid); err != ErrNotQuarantined {
+				t.Errorf("a second release: %v", err)
+			}
+		})
+	}
+}
+
+// A state file that cannot be read is kept and reported, not overwritten.
+func TestBrokenStateIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"quarantined_agents": ["goose"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log []events.Record
+	NewEngine(EngineConfig{StatePath: path, Log: func(r events.Record) { log = append(log, r) }}).SetPolicies(setOf(t))
+	if b, _ := os.ReadFile(path + ".broken"); !strings.Contains(string(b), "goose") {
+		t.Errorf("kept: %q", b)
+	}
+	if len(log) != 1 || !strings.Contains(log[0].Note, ".broken") {
+		t.Errorf("log: %+v", log)
+	}
 }
