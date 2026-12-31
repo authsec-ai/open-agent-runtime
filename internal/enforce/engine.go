@@ -488,8 +488,8 @@ func (e *Engine) Held(pid int) (policyID string, quarantined, held bool) {
 }
 
 // Quarantine freezes and isolates agents: by id (every instance, now and
-// later; persisted) or by pid (one instance). It returns how many running
-// instances were quarantined.
+// later, and what ended ones left running; persisted) or by pid (one instance).
+// It returns how many of these were quarantined.
 func (e *Engine) Quarantine(agentID string, pid int) (int, error) {
 	if !e.Active() {
 		return 0, errors.New("enforcement is not active (daemon not root, or no cgroup v2/nftables)")
@@ -518,6 +518,25 @@ func (e *Engine) Quarantine(agentID string, pid int) (int, error) {
 		n++
 		e.cfg.Log(events.Record{Type: events.Decision, Kind: "agent", Action: "quarantine", Agent: &a, PID: top, Enforced: true, Source: "daemon"})
 	}
+	// What an ended instance left running is that agent's too.
+	for _, g := range e.retired {
+		if agentID == "" || g.agent.ID != agentID || g.quarantined {
+			continue
+		}
+		if busy, err := e.cfg.Cgroups.Remove(g.name); !busy && err == nil {
+			continue // nothing left in it: Tick forgets it
+		}
+		if err := e.cfg.Cgroups.Freeze(g.name, true); err != nil {
+			errs = append(errs, fmt.Sprintf("what %s (pid %d) left running: %v", g.agent.ID, g.top, err))
+			continue
+		}
+		g.quarantined, e.dirty = true, true
+		n++
+		a := g.agent
+		e.cfg.Log(events.Record{Type: events.Decision, Kind: "agent", Action: "quarantine", Agent: &a, PID: g.top, Enforced: true, Source: "daemon",
+			Note: "the agent ended; what it left running is held"})
+	}
+	e.saveState()
 	if err := e.Flush(); err != nil {
 		errs = append(errs, err.Error())
 	}
@@ -599,6 +618,9 @@ func (e *Engine) Release(agentID string, pid int) (int, error) {
 		if (agentID != "" && g.agent.ID == agentID) || (pid != 0 && g.top == pid) {
 			if e.Active() {
 				_ = e.cfg.Cgroups.Freeze(g.name, false)
+			}
+			if g.quarantined {
+				n++
 			}
 			g.quarantined = false
 			if g.restored {

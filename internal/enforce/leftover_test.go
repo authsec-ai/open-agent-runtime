@@ -84,6 +84,43 @@ func TestQuarantinedLeftoversStayFrozenUntilReleased(t *testing.T) {
 	})
 }
 
+// An agent quarantined by its id after it ended: what it left running is
+// frozen at once, not only after the next restart.
+func TestQuarantineReachesLeftovers(t *testing.T) {
+	m, e := leftBehind(t, (*Engine).Shutdown, false, []string{gooseEnforce}, []string{gooseEnforce})
+	for _, restarted := range []bool{true, false} {
+		m.frozen(t, "before", 11, false)
+		if n, err := e.Quarantine("codex", 0); n != 0 || err != nil {
+			t.Fatalf("another agent: %d, %v", n, err)
+		}
+		m.frozen(t, "another agent", 11, false)
+		if n, err := e.Quarantine("goose", 0); n != 1 || err != nil {
+			t.Fatalf("quarantined %d, %v", n, err)
+		}
+		m.frozen(t, "quarantined", 11, true)
+		if r := rulesOf(e, m.cg.in[11]); r == nil || !r.Quarantine {
+			t.Errorf("rules: %+v", r)
+		}
+		if n, err := e.Quarantine("goose", 0); n != 0 || err != nil {
+			t.Errorf("a second time: %d, %v", n, err)
+		}
+		if n, err := e.Release("goose", 0); n != 1 || err != nil {
+			t.Fatalf("released %d, %v", n, err)
+		}
+		m.frozen(t, "released", 11, false)
+		heldBy(t, "released, still enforced", e, 11, "goose")
+		if restarted { // and in the daemon that saw the agent end
+			m = newMachine(t)
+			e = m.daemon(t, gooseEnforce)
+			e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+			m.cg.in[11] = m.cg.in[10]
+			delete(m.cg.in, 10)
+			delete(m.starts, 10)
+			e.AgentStopped(10)
+		}
+	}
+}
+
 // A quarantine of an agent no policy enforces leaves nothing behind once
 // released, and a policy that no longer enforces lifts what it held.
 func TestLeftoversFollowThePolicyOfNow(t *testing.T) {
