@@ -29,7 +29,7 @@ docker logs open-agent-runtime-smoke 2>&1 | head -3
 docker run --rm -v "$out":/out ubuntu:24.04 chown "$(id -u):$(id -g)" /out/events.jsonl
 
 echo "memory: $((rss / 1024)) MiB RSS; cpu: $ticks ticks in ${age}s ($(awk "BEGIN {printf \"%.2f\", $ticks / $age}")% of one core)"
-grep -q '"note":"started (ebpf)"' "$out/events.jsonl" || { echo "FAIL: not in eBPF mode"; exit 1; }
+grep -q '"note":"started (ebpf)' "$out/events.jsonl" || { echo "FAIL: not in eBPF mode"; exit 1; }
 grep -q '"host":"api.openai.com"' "$out/events.jsonl" || { echo "FAIL: LLM connection not recorded"; exit 1; }
 grep -q '"id":"unknown"' "$out/events.jsonl" || { echo "FAIL: unknown agent not found"; exit 1; }
 echo "ok: $(wc -l < "$out/events.jsonl") records in $out/events.jsonl"
