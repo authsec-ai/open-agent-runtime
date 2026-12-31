@@ -65,17 +65,26 @@ func (f *fakeFiles) SetAgent(cg uint64, slot uint32, m fileguard.Mode, confined 
 }
 func (f *fakeFiles) RemoveAgent(cg uint64) { delete(f.agents, cg) }
 
-// rule is what the only list says about a path itself.
+// held reports whether the only list keeps a folder where it is.
+func (f *fakeFiles) held(path string) bool {
+	id, ok := identOf(path)
+	for _, r := range f.rules {
+		return ok && r[fileguard.Key{Ident: id}]&fileguard.Hold != 0
+	}
+	return false
+}
+
+// rule is what the only list says may be done with a path itself.
 func (f *fakeFiles) rule(t *testing.T, path string) fileguard.Rule {
 	t.Helper()
 	if len(f.rules) != 1 {
 		t.Fatalf("%d lists", len(f.rules))
 	}
 	for _, r := range f.rules {
-		if id, ok := f.idOf[path]; ok && r[fileguard.Key{Ident: id}] != 0 {
-			return r[fileguard.Key{Ident: id}]
+		if id, ok := f.idOf[path]; ok && r[fileguard.Key{Ident: id}]&^fileguard.Hold != 0 {
+			return r[fileguard.Key{Ident: id}] &^ fileguard.Hold
 		}
-		return r[fileguard.Key{Ident: f.idOf[filepath.Dir(path)], Name: filepath.Base(path)}]
+		return r[fileguard.Key{Ident: f.idOf[filepath.Dir(path)], Name: filepath.Base(path)}] &^ fileguard.Hold
 	}
 	return 0
 }
@@ -309,6 +318,33 @@ func TestDeniedKeptIsBounded(t *testing.T) {
 	env.sync(t)
 	if len(env.e.files.kept) != keptPerPath || !env.g.denied(first) {
 		t.Errorf("%d held, first denied %t", len(env.e.files.kept), env.g.denied(first))
+	}
+}
+
+// The folders on the way to a denied path are held, also one made later, and
+// only those.
+func TestDeniedPathFoldersAreHeld(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	h := func(p string) string { return filepath.Join(env.home, p) }
+	if err := os.MkdirAll(h("work/other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env.run(t, filesDoc("enforce", "enforce", "  deny: ['{project}/conf/deep/key']\n"))
+	if !env.g.held(h("work")) || !env.g.held(env.home) || env.g.held(h("work/other")) || env.g.held("/") {
+		t.Fatal("held: want the project and above, and nothing beside them")
+	}
+	// The folders are made one by one; the file is still not there.
+	for _, d := range []string{"work/conf", "work/conf/deep"} {
+		if err := os.Mkdir(h(d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env.sync(t)
+		if !env.g.held(h(d)) {
+			t.Fatalf("%s is not held", d)
+		}
+	}
+	if r := env.g.rule(t, h("work/conf/deep/key")); r != fileguard.Deny {
+		t.Errorf("the missing file in a new folder: rule %d", r)
 	}
 }
 

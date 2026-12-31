@@ -325,13 +325,29 @@ func fileRules(paths []filePath, mounts []string) (rules map[place]fileguard.Rul
 		}
 		rules[at] |= p.rule
 	}
+	// The folders on the way to a denied path stay where they are, or the path
+	// would no longer lead to it. They are also rules to make again when one
+	// appears: only then can the next one be ruled by name.
+	var denied []string
+	for at, r := range rules {
+		if r&fileguard.Deny != 0 {
+			denied = append(denied, at.path)
+		}
+	}
+	for _, x := range denied {
+		for d := filepath.Dir(x); d != "/"; d = filepath.Dir(d) {
+			if st, err := os.Lstat(d); err == nil {
+				rules[place{path: d, exists: true, id: fileID(st)}] |= fileguard.Hold
+			}
+		}
+	}
 	// The kernel judges a file by its place in its own filesystem: one mounted
 	// inside a folder needs the folder's rules at its root.
 	for _, m := range mounts {
 		var r fileguard.Rule
 		for at, rule := range rules {
 			if at.path != m && within(m, at.path) {
-				r |= rule
+				r |= rule &^ fileguard.Hold // a mount point cannot be moved
 			}
 		}
 		if r == 0 {

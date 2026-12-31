@@ -557,7 +557,10 @@ filesystem:
 
 It covers opening, making, deleting, renaming, linking and changing files, and
 everything the agent starts. A file is judged by where it is on disk, so links,
-renames and mounts made by the agent do not help it. A denied file or folder
+renames and mounts made by the agent do not help it. The folders on the way to
+a denied path cannot be renamed or removed by the agent (with a denied
+`{project}/config/key`, that is `config`, the project and the folders above it),
+whether or not the denied file exists yet; other folders are not affected. A denied file or folder
 that the service has seen stays denied while it exists, also when it is moved
 away from the listed path. The service keeps it open for this, so a filesystem
 holding a denied path cannot be unmounted while the service runs (`umount -l`
@@ -577,7 +580,8 @@ It does not cover:
 - files the agent already had open, and connecting to UNIX sockets such as
   Docker's (start the agent with `run --enforce` for those);
 - a denied path whose parent folder does not exist yet, for the few seconds
-  until the service sees the new folder;
+  until the service sees the new folder; until then such a folder can also be
+  renamed;
 - agents in containers, which see other paths. The log says so.
 
 ## Threat detections
