@@ -37,8 +37,12 @@ type Deps struct {
 	// HomeOf is a user's home directory, for {home} in policies.
 	HomeOf func(user string) string
 	// Detect turns on the threat detections (ARTEX, offensive tools,
-	// connection fan-out).
+	// connection fan-out, process shape, behaviour baseline).
 	Detect bool
+	// BaselinePath keeps the behaviour baseline ("": in memory only), and
+	// BaselineLearning is how long an agent is learnt (0: the default).
+	BaselinePath     string
+	BaselineLearning time.Duration
 	// OnThreat is told of every detection record (auto-quarantine).
 	OnThreat func(events.Record)
 }
@@ -93,6 +97,10 @@ type Monitor struct {
 	checked map[int]time.Time
 	seen    map[string]time.Time
 	fanout  *detect.FanOut
+
+	shape    *detect.Shape
+	baseline *detect.Baseline
+	project  map[int]string // agent top pid -> its project folder ("": none yet)
 }
 
 // NewMonitor returns a monitor writing records to out. llm maps LLM API
@@ -128,6 +136,12 @@ func NewMonitor(deps Deps, out func(events.Record), llm map[string]string) *Moni
 		checked: map[int]time.Time{}, seen: map[string]time.Time{}}
 	if deps.Detect {
 		m.fanout = detect.NewFanOut(detect.DefaultFanOutWindow, detect.DefaultFanOutThreshold)
+		m.shape, m.project = detect.NewShape(), map[int]string{}
+		var note string
+		m.baseline, note = detect.LoadBaseline(deps.BaselinePath, deps.BaselineLearning)
+		if note != "" {
+			out(events.Record{Time: deps.Now(), Type: events.Sensor, Note: note})
+		}
 	}
 	return m
 }
@@ -255,6 +269,10 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 		}
 	}
 	m.forgetAddresses(now)
+	if m.deps.Detect {
+		m.shape.Sweep(now)
+		m.baseline.Tick(now)
+	}
 }
 
 // LearnLLM records that an LLM host resolved to ip. Like an address from a
@@ -297,6 +315,12 @@ func (m *Monitor) Handle(ev sensor.Event) {
 		}
 	case sensor.Exit:
 		root, ok := m.member[ev.PID]
+		if m.shape != nil {
+			m.shape.Forget(ev.PID)
+		}
+		if ok && root != ev.PID {
+			m.behaviourExit(root, ev.PID)
+		}
 		delete(m.member, ev.PID)
 		if ok && root == ev.PID {
 			if a := m.agents[root]; a != nil {
@@ -314,7 +338,11 @@ func (m *Monitor) Handle(ev sensor.Event) {
 		// A shared front end's address was last looked up as an LLM host,
 		// but this process may be calling any other API there: it is not
 		// examined for that alone.
-		if d := m.dst(ev.DstIP, ev.DstPort); d.LLM && !recognise.SharedAddresses(d.Host) {
+		d := m.dst(ev.DstIP, ev.DstPort)
+		if d.LLM && m.shape != nil {
+			m.shape.Hint(ev.PID, "model", "connects to "+d.Host, m.deps.Now())
+		}
+		if d.LLM && !recognise.SharedAddresses(d.Host) {
 			m.unknown(ev.PID, ev.DstIP, ev.DstPort, d.Host)
 		}
 	case sensor.Open:
@@ -345,6 +373,9 @@ func (m *Monitor) HandleDNS(a sensor.DNSAnswer) {
 }
 
 func (m *Monitor) exec(ev sensor.Event) {
+	if m.shape != nil {
+		m.shape.Forget(ev.PID) // the pid runs another program now
+	}
 	root, isMember := m.member[ev.PID]
 	if isMember && ev.PID != root {
 		// A member's pid reused by an unrelated process: its parent is not
@@ -384,6 +415,8 @@ func (m *Monitor) exec(ev sensor.Event) {
 	}
 	if sig != nil {
 		m.startProcess(p, sig, why)
+	} else if m.shape != nil {
+		m.spawned(p, ev)
 	}
 }
 
@@ -442,6 +475,10 @@ func (m *Monitor) stop(pid int, a *events.Agent) {
 		m.deps.Untrack(pid)
 	}
 	delete(m.kernel, pid)
+	if m.baseline != nil {
+		m.baseline.Stop(pid)
+		delete(m.project, pid)
+	}
 	m.out(events.Record{Time: m.deps.Now(), Type: events.AgentStopped, Agent: a, PID: pid})
 	if m.deps.Enforcer != nil {
 		m.deps.Enforcer.AgentStopped(pid)
@@ -458,6 +495,7 @@ func (m *Monitor) process(root int, p *proc.Process) {
 		Exe: p.Exe, Args: args})
 	if m.deps.Detect {
 		m.detectProcess(a, p)
+		m.behaviourStart(a, p.PID)
 	}
 	if m.deps.Enforcer == nil || len(p.Args) == 0 {
 		return
@@ -583,6 +621,7 @@ func (m *Monitor) file(root int, ev sensor.Event) {
 		access = "write"
 	}
 	m.decideFile(root, ev.PID, path, access)
+	m.behaviourFile(a, path)
 	if !m.once("f|"+strconv.Itoa(root)+"|"+access+"|"+path, fileWindow) {
 		return
 	}

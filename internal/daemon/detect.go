@@ -21,7 +21,7 @@ func (m *Monitor) detection(d *detect.Detection, a *events.Agent) {
 	if d == nil {
 		return
 	}
-	if !m.once("x|"+d.Rule+"|"+strconv.Itoa(d.PID), detectionWindow) {
+	if !m.once("x|"+d.Rule+"|"+strconv.Itoa(d.PID)+"|"+d.Key, detectionWindow) {
 		return
 	}
 	r := events.Record{Time: m.deps.Now(), Type: events.Detection, Rule: d.Rule, Severity: d.Severity, Agent: a,

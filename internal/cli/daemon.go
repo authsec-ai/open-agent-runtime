@@ -19,6 +19,7 @@ import (
 
 	"github.com/authsec-ai/open-agent-runtime/internal/collector"
 	"github.com/authsec-ai/open-agent-runtime/internal/daemon"
+	"github.com/authsec-ai/open-agent-runtime/internal/detect"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/link"
 	"github.com/authsec-ai/open-agent-runtime/internal/siem"
@@ -38,7 +39,7 @@ func newDaemonCmd() *cobra.Command {
 		noConnect                       bool
 		collectorState                  string
 		quarantineThreats, siemInsecure bool
-		poll, minRehearsal              time.Duration
+		poll, minRehearsal, learning    time.Duration
 		siemSpecs                       []string
 	)
 	run := func(cmd *cobra.Command, _ []string) error {
@@ -86,7 +87,8 @@ func newDaemonCmd() *cobra.Command {
 			return usageErr("--min-rehearsal must not be negative")
 		}
 		opts := daemon.Options{LogPath: logPath, PolicyDir: policies, NoEBPF: noEBPF, NoEnforce: noEnforce, Poll: poll,
-			Status: cmd.ErrOrStderr(), Detect: !noDetect, QuarantineThreats: quarantineThreats, SIEM: sinks, MinRehearsal: minRehearsal}
+			Status: cmd.ErrOrStderr(), Detect: !noDetect, QuarantineThreats: quarantineThreats, SIEM: sinks, MinRehearsal: minRehearsal,
+			BaselineLearning: learning}
 		if collectorState != "" {
 			// A v2 collector (authsec-local): enrolled, synced through
 			// /api/iga/v2/agent-sync, policies delivered signed.
@@ -140,7 +142,8 @@ process table and logs agents and their connections, but not files.`,
 		c.Flags().DurationVar(&poll, "poll", 5*time.Second, "poll interval without eBPF")
 		c.Flags().StringVar(&policies, "policies", "", "policy folder to apply (default /etc/authsec/policies, else ./policies; \"none\" to only observe)")
 		c.Flags().BoolVar(&noEnforce, "no-enforce", false, "log what policies would block, block nothing")
-		c.Flags().BoolVar(&noDetect, "no-detect", false, "turn off threat detections (ARTEX, offensive tools, connection fan-out)")
+		c.Flags().BoolVar(&noDetect, "no-detect", false, "turn off threat detections (ARTEX, offensive tools, connection fan-out, possible agents, behaviour baseline)")
+		c.Flags().DurationVar(&learning, "baseline-learning", detect.DefaultLearning, "how long an agent's behaviour is learnt before deviations are reported")
 		c.Flags().BoolVar(&quarantineThreats, "quarantine-threats", false, "quarantine an agent on a high-severity detection")
 		c.Flags().DurationVar(&minRehearsal, "min-rehearsal", DefaultMinRehearsal, "how long a policy's programs list must rehearse without a refusal before programs.mode: enforce refuses anything (0: at once)")
 		c.Flags().StringArrayVar(&siemSpecs, "siem", nil, "forward records to a SIEM: syslog+udp|tcp|tls://host:port, webhook+https://..., splunk+https://host:8088 (repeatable)")
@@ -167,7 +170,7 @@ func newDaemonInstallCmd(logPath *string) *cobra.Command {
 		siemSpecs                   []string
 		tokenEnv                    string
 		quarantineThreats, noDetect bool
-		minRehearsal                time.Duration
+		minRehearsal, learning      time.Duration
 	)
 	c := &cobra.Command{
 		Use:   "install",
@@ -203,6 +206,9 @@ is stopped, and its options are kept unless you give options here.`,
 				}
 				extra = append(extra, "--min-rehearsal", minRehearsal.String())
 			}
+			if learning != detect.DefaultLearning {
+				extra = append(extra, "--baseline-learning", learning.String())
+			}
 			return installService(cmd.OutOrStdout(), *logPath, extra)
 		},
 	}
@@ -210,6 +216,7 @@ is stopped, and its options are kept unless you give options here.`,
 	c.Flags().StringVar(&tokenEnv, "siem-token-env", "", "name of the token variable set in /etc/authsec/siem.env")
 	c.Flags().BoolVar(&quarantineThreats, "quarantine-threats", false, "quarantine an agent on a high-severity detection")
 	c.Flags().BoolVar(&noDetect, "no-detect", false, "turn off threat detections")
+	c.Flags().DurationVar(&learning, "baseline-learning", detect.DefaultLearning, "how long an agent's behaviour is learnt before deviations are reported")
 	c.Flags().DurationVar(&minRehearsal, "min-rehearsal", DefaultMinRehearsal, "how long a programs list must rehearse without a refusal before it is enforced")
 	return c
 }
