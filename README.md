@@ -263,7 +263,7 @@ Installed, not running:
 **Recognised by name:** Claude Code, Claude Desktop, Codex, Gemini CLI, GitHub
 Copilot, Cursor, Windsurf, VS Code and Zed AI features, Aider, OpenCode, Goose,
 OpenClaw, Amp, Qwen Code, Kiro, the model servers Ollama and LM Studio, and
-ARTEX (reported as a threat). Web browsers are left out.
+ARTEX, PentAGI and CyberStrikeAI (reported as threats). Web browsers are left out.
 
 The model API hosts are looked up in DNS so that connections to them can be
 recognised. `--no-dns` skips that.
@@ -647,12 +647,13 @@ It does not cover:
 ## Threat detections
 
 The daemon runs these rules continuously. `open-agent-runtime detect` checks
-once for the first two.
+once for the first three.
 
 | Rule | Severity | What it means |
 |---|---|---|
 | `artex_present` | high | ARTEX, an autonomous AI penetration-testing agent, is here: by binary, variables, files, ports or containers, even when renamed |
-| `offensive_tool` | high | an agent started an attack tool: nmap, sqlmap, nuclei, ffuf, hydra, msfconsole and others |
+| `attack_agent` | high or medium | PentAGI, HexStrike AI, CyberStrikeAI or Cairn is here, by program, variable names or containers; medium for a variable name alone or `cairn serve`. [What is covered and what is not](docs/notes/attack-agents.md) |
+| `offensive_tool` | high | an agent started an attack tool: nmap, sqlmap, nuclei, ffuf, hydra, msfconsole, and about 60 others |
 | `connection_fanout` | medium | an agent connected to 50 or more different destinations within a minute |
 | `possible_agent` | low | a process that is no known agent behaves like one (below) |
 | `behaviour_processes` | low | an agent started far more short-lived programs than it usually does |
@@ -803,7 +804,7 @@ program as an enrolled AuthSec host collector. See
 | `enforce` | `status`, `reload`, `claude install`, `claude show`, `claude uninstall` |
 | `quarantine`, `release` | freeze an agent and cut its network; undo it |
 | `run --enforce -- AGENT` | start an agent confined by its policy |
-| `detect` | look for ARTEX and agents running attack tools, now |
+| `detect` | look for AI attack agents and agents running attack tools, now |
 | `logs` | print the event log, or send it to a SIEM |
 | `cloud` | `agents`, `quarantine`, `release` in AWS and Azure |
 | `connect`, `disconnect` | the AuthSec console connection; `connect status` shows it |

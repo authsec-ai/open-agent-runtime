@@ -47,6 +47,8 @@ var Signatures = []Signature{
 	{ID: "qwen-code", Name: "Qwen Code", Exe: []string{"qwen"}, Args: []string{"@qwen-code/qwen-code"}},
 	{ID: "kiro", Name: "Kiro", Exe: []string{"kiro", "kiro-cli"}},
 	{ID: "artex", Name: "ARTEX (AI pentest agent)", Exe: []string{"artex"}, Threat: true},
+	{ID: "pentagi", Name: "PentAGI (AI pentest agent)", Exe: []string{"pentagi"}, Threat: true},
+	{ID: "cyberstrikeai", Name: "CyberStrikeAI (AI pentest agent)", Exe: []string{"cyberstrike-ai"}, Threat: true},
 	{ID: "ollama", Name: "Ollama", Role: RoleModelServer, Exe: []string{"ollama"}},
 	{ID: "lm-studio", Name: "LM Studio", Role: RoleModelServer, Exe: []string{"lm-studio", "lms"}},
 }

@@ -92,6 +92,7 @@ type Monitor struct {
 	llmExp  map[string]time.Time // ip -> when an address learnt from DNS is forgotten
 	dns     map[string]dnsEntry
 	agents  map[int]*events.Agent // agent top pid -> agent
+	found   map[int]bool          // agent top pids a detection found, which scans do not recognise
 	kernel  map[int]bool          // agent top pids tracked in the kernel
 	member  map[int]int           // pid -> agent top pid
 	checked map[int]time.Time
@@ -133,7 +134,7 @@ func NewMonitor(deps Deps, out func(events.Record), llm map[string]string) *Moni
 		seed[k] = v
 	}
 	m := &Monitor{deps: deps, out: out, llm: llm, llmSeed: seed, llmExp: map[string]time.Time{}, dns: map[string]dnsEntry{},
-		agents: map[int]*events.Agent{}, kernel: map[int]bool{}, member: map[int]int{},
+		agents: map[int]*events.Agent{}, found: map[int]bool{}, kernel: map[int]bool{}, member: map[int]int{},
 		checked: map[int]time.Time{}, seen: map[string]time.Time{}}
 	if deps.Detect {
 		m.fanout = detect.NewFanOut(detect.DefaultFanOutWindow, detect.DefaultFanOutThreshold)
@@ -212,7 +213,7 @@ func (m *Monitor) Seed(snap *proc.Snapshot) {
 		m.start(a, "running when the sensor started")
 	}
 	if m.deps.Detect {
-		m.sweepARTEX(snap)
+		m.sweepAttackAgents(snap)
 	}
 }
 
@@ -243,6 +244,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 		}
 	}
 	if polling {
+		m.adoptStarted(snap)
 		for _, c := range snap.Conns {
 			if root, ok := m.member[c.PID]; ok && !c.Listen && c.RemoteIP != nil {
 				m.network(root, c.PID, c.RemoteIP, c.RemotePort)
@@ -250,7 +252,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 		}
 	}
 	if m.deps.Detect {
-		m.sweepARTEX(snap)
+		m.sweepAttackAgents(snap)
 	}
 	// Forget dedupe keys and checks that have expired.
 	now := m.deps.Now()
@@ -273,6 +275,38 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 	if m.deps.Detect {
 		m.shape.Sweep(now)
 		m.baseline.Tick(now)
+	}
+}
+
+// adoptStarted follows what the agents a detection found have started since the
+// last scan; the others' children come with the scan. A program belongs to the
+// nearest agent above it.
+func (m *Monitor) adoptStarted(snap *proc.Snapshot) {
+	if len(m.found) == 0 {
+		return
+	}
+	joined := map[int]int{}
+	for pid := range snap.Procs {
+		if _, ok := m.member[pid]; ok {
+			continue
+		}
+		for _, up := range snap.Ancestors(pid) {
+			if root, ok := m.member[up.PID]; ok {
+				if m.found[root] {
+					joined[pid] = root
+				}
+				break
+			}
+		}
+	}
+	pids := make([]int, 0, len(joined))
+	for pid := range joined {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		m.member[pid] = joined[pid]
+		m.process(joined[pid], snap.Procs[pid])
 	}
 }
 
@@ -417,6 +451,10 @@ func (m *Monitor) exec(ev sensor.Event) {
 	if sig != nil {
 		m.startProcess(p, sig, why)
 	} else if m.shape != nil {
+		if d := attackAgentOf(p); d != nil && d.Severity == detect.High {
+			m.attackAgent(d, p, nil) // at once; the sweep finds the rest
+			return
+		}
 		m.spawned(p, ev)
 	}
 }
@@ -440,6 +478,9 @@ func (m *Monitor) start(a recognise.Agent, note string) {
 	parent := m.startedBy(a.PID)
 	m.agents[a.PID] = ref
 	m.member[a.PID] = a.PID
+	if note == foundByDetection {
+		m.found[a.PID] = true
+	}
 	// Tracking every editor process's file opens would log all editing.
 	editor := isEditor(a.Name)
 	if m.deps.Track != nil && !editor {
@@ -454,8 +495,12 @@ func (m *Monitor) start(a recognise.Agent, note string) {
 	}
 	m.out(events.Record{Time: m.deps.Now(), Type: events.AgentStarted, Agent: ref, PID: a.PID, Exe: a.Exe, Args: a.Args,
 		Via: a.Via, Version: a.Version, Evidence: a.Evidence, Threat: a.Threat, Note: note})
-	if m.deps.Detect && a.Threat && note != "found by the ARTEX detection" {
-		m.detection(&detect.Detection{Rule: detect.RuleARTEX, Severity: detect.High, PID: a.PID, AgentID: a.ID,
+	if m.deps.Detect && a.Threat && note != foundByDetection {
+		rule := detect.RuleAttackAgent
+		if a.ID == "artex" {
+			rule = detect.RuleARTEX
+		}
+		m.detection(&detect.Detection{Rule: rule, Severity: detect.High, PID: a.PID, AgentID: a.ID,
 			Title: a.Name + " is running", Evidence: a.Evidence}, ref)
 	}
 	if m.deps.Enforcer != nil {
@@ -471,6 +516,7 @@ func (m *Monitor) startedBy(pid int) int {
 
 func (m *Monitor) stop(pid int, a *events.Agent) {
 	delete(m.agents, pid)
+	delete(m.found, pid)
 	delete(m.member, pid)
 	if m.kernel[pid] && m.deps.Untrack != nil {
 		m.deps.Untrack(pid)

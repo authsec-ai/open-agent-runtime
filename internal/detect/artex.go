@@ -231,11 +231,11 @@ func artexFiles(exe string, statFile func(string) bool, others bool) (strong, me
 
 // ARTEXContainers reports the container names that follow ARTEX's compose
 // or install naming, or nil.
-func ARTEXContainers(names []string) *Detection {
+func ARTEXContainers(cs []Container) *Detection {
 	var hits []string
 	seen := map[string]bool{}
-	for _, entry := range names {
-		for _, n := range strings.Split(entry, ",") {
+	for _, c := range cs {
+		for _, n := range strings.Split(c.Name, ",") {
 			n = strings.TrimPrefix(strings.TrimSpace(n), "/")
 			if n != "" && !seen[n] && isARTEXContainer(n) {
 				seen[n] = true
@@ -281,24 +281,25 @@ var (
 	}
 )
 
-// Containers lists running container names from docker and podman (each
+// Containers lists running containers from docker and podman (each
 // only when installed), within 5 seconds. It returns nil on any error.
-func Containers() []string {
+func Containers() []Container {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	var out []string
+	var out []Container
 	for _, rt := range containerRuntimes {
 		path, err := lookPath(rt)
 		if err != nil {
 			continue
 		}
-		b, err := runCommand(ctx, path, "ps", "--format", "{{.Names}}")
+		b, err := runCommand(ctx, path, "ps", "--format", "{{.Names}}\t{{.Image}}")
 		if err != nil {
 			return nil
 		}
 		for _, line := range strings.Split(string(b), "\n") {
 			if line = strings.TrimSpace(line); line != "" {
-				out = append(out, line)
+				name, image, _ := strings.Cut(line, "\t")
+				out = append(out, Container{name, image})
 			}
 		}
 	}
