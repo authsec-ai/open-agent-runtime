@@ -1,6 +1,6 @@
 package daemon
 
-// Sandboxes started by `authsec-cli run --sandbox openshell`. The runner,
+// Sandboxes started by `open-agent-runtime run --sandbox openshell`. The runner,
 // which runs as the user, reports its sandbox when it starts, every
 // control.SandboxRefresh while it runs, and when it ends. The daemon keeps
 // them so the console sees which agents run sandboxed, logs when one starts
@@ -14,8 +14,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // maxSandboxes bounds what any number of users can make the daemon keep.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 func TestTags(t *testing.T) {

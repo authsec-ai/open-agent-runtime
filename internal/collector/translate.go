@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // Control kinds a receipt reports, and their states.
@@ -24,7 +24,7 @@ const (
 	stateUnsupported = "unsupported"
 )
 
-// Translation is a delivery turned into an authsec-cli policy, with what
+// Translation is a delivery turned into an open-agent-runtime policy, with what
 // each control became.
 type Translation struct {
 	Policy   *policy.Policy

@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // Options configure a sink.

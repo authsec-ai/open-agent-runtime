@@ -27,7 +27,7 @@ func NewClient(cfg *Config, version string) *Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	tr.Proxy = http.ProxyFromEnvironment
-	return &Client{cfg: cfg, agentUA: "authsec-cli/" + version, http: &http.Client{
+	return &Client{cfg: cfg, agentUA: "open-agent-runtime/" + version, http: &http.Client{
 		Transport:     tr,
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

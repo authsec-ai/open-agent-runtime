@@ -33,7 +33,7 @@ func Render(g *Generated) []byte {
 
 	b.WriteString("\n# Files, by path prefix. deny wins. With read_write or read_only set, other paths\n")
 	b.WriteString("# are outside the policy (system paths stay readable). {home} and {project} are\n")
-	b.WriteString("# filled in when applied. Enforced for agents started with `authsec-cli run --enforce`.\n")
+	b.WriteString("# filled in when applied. Enforced for agents started with `open-agent-runtime run --enforce`.\n")
 	b.WriteString("filesystem:\n")
 	empty := true
 	for _, l := range []struct {

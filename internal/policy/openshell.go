@@ -64,7 +64,7 @@ var (
 )
 
 // AnyProgram is the binary pattern that covers every program in a sandbox.
-// A sandbox started by `authsec-cli run --sandbox openshell` runs only the
+// A sandbox started by `open-agent-runtime run --sandbox openshell` runs only the
 // agent, so its network rules cover all of it: an npm-installed agent
 // connects as node, and its real path differs between images, so a rule on
 // /usr/local/bin/codex would match nothing (seen with codex 0.172: the
@@ -334,7 +334,7 @@ func ExportOpenShell(p *Policy, opt OpenShellOptions) (*OpenShellExport, error) 
 	}
 
 	if len(p.Commands.Deny)+len(p.Commands.Ask)+len(p.Commands.Allow) > 0 || len(p.MCPServers.Allow)+len(p.MCPServers.Deny) > 0 {
-		note("commands and mcp_servers have no OpenShell equivalent; `authsec-cli run --enforce` applies them through the agent's hooks")
+		note("commands and mcp_servers have no OpenShell equivalent; `open-agent-runtime run --enforce` applies them through the agent's hooks")
 	}
 	if p.Mode == Monitor {
 		note("the policy is in monitor mode, but an OpenShell sandbox always enforces")
@@ -344,7 +344,7 @@ func ExportOpenShell(p *Policy, opt OpenShellOptions) (*OpenShellExport, error) 
 	}
 
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "# OpenShell sandbox policy for %s, exported by authsec-cli", nameOr(p.Agent.Name, p.Agent.ID))
+	fmt.Fprintf(&b, "# OpenShell sandbox policy for %s, exported by open-agent-runtime", nameOr(p.Agent.Name, p.Agent.ID))
 	if opt.Source != "" {
 		fmt.Fprintf(&b, " from %s", opt.Source)
 	}

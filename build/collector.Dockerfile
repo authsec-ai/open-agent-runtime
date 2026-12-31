@@ -1,4 +1,4 @@
-# authsec/iga-host-collector: authsec-cli as the AuthSec host collector
+# authsec/iga-host-collector: open-agent-runtime as the AuthSec host collector
 # (authsec-local). Build: make collector-image.
 #
 # The console's enrollment command runs it as
@@ -11,8 +11,8 @@
 FROM ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         nftables ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY authsec-cli /usr/local/bin/authsec-cli
-RUN ln -s authsec-cli /usr/local/bin/authsec-local
+COPY open-agent-runtime /usr/local/bin/open-agent-runtime
+RUN ln -s open-agent-runtime /usr/local/bin/authsec-local
 VOLUME /var/lib/authsec-local
 ENTRYPOINT []
 CMD ["authsec-local", "run"]

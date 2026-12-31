@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // Sandbox is what a re-run agent may touch: Landlock path rules and, when

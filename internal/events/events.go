@@ -206,7 +206,7 @@ func Read(path string, since time.Time) ([]Record, error) {
 		out = append(out, recs...)
 	}
 	if !found {
-		return nil, fmt.Errorf("no event log at %s (is the daemon running? `sudo authsec-cli daemon`)", path)
+		return nil, fmt.Errorf("no event log at %s (is the daemon running? `sudo open-agent-runtime daemon`)", path)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, nil

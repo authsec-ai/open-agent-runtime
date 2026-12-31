@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/parse"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/parse"
 )
 
 // Signal ids.

@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/report"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/report"
 )
 
 func newAccessCmd() *cobra.Command {
@@ -33,9 +33,9 @@ Redis, Vault, GitHub, cloud APIs), and the programs it ran.
 
 AGENT is an agent id (claude-code, codex, ...), a name, or a pid. Without it,
 every agent is shown.`,
-		Example: `  authsec-cli access
-  authsec-cli access claude-code --since 24h
-  authsec-cli access --json > access.json`,
+		Example: `  open-agent-runtime access
+  open-agent-runtime access claude-code --since 24h
+  open-agent-runtime access --json > access.json`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if logPath == "" {
@@ -57,7 +57,7 @@ every agent is shown.`,
 			if asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
-				return enc.Encode(map[string]any{"schema": "authsec-cli.access/v1", "log": logPath, "since": from, "agents": sums})
+				return enc.Encode(map[string]any{"schema": "open-agent-runtime.access/v1", "log": logPath, "since": from, "agents": sums})
 			}
 			if len(sums) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "No agent activity in the log for that selection.")

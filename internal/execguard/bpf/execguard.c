@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 //
-// authsec-cli exec guard: the programs an enforced agent may start.
+// open-agent-runtime exec guard: the programs an enforced agent may start.
 //
 // exec_check (LSM bprm_check_security) runs on every exec on the machine,
 // but acts only for a process in a cgroup listed in `agents` (an agent the

@@ -1,12 +1,12 @@
-# authsec-cli (AuthSec Agent Kit): 7-day plan
+# open-agent-runtime (Open Agent Runtime): 7-day plan
 
 Every story in the sheet works end to end by day 7. Depth is cut where noted.
 
 | Day | Build | Demo at end of day |
 |---|---|---|
-| 0 ✅ | Config scan: Claude Code settings, MCP, hooks, skills | `authsec-cli scan` |
-| 1 ✅ | Running agents: process list, connections, signatures, process tree. Configs for Codex, Cursor, Gemini, Claude Desktop | `authsec-cli agents` |
-| 2 ✅ | eBPF sensor (exec, connect, file open for agent PIDs), `daemon` with JSONL event log, systemd unit, `access` | `sudo authsec-cli daemon`, then `authsec-cli access claude-code` |
+| 0 ✅ | Config scan: Claude Code settings, MCP, hooks, skills | `open-agent-runtime scan` |
+| 1 ✅ | Running agents: process list, connections, signatures, process tree. Configs for Codex, Cursor, Gemini, Claude Desktop | `open-agent-runtime agents` |
+| 2 ✅ | eBPF sensor (exec, connect, file open for agent PIDs), `daemon` with JSONL event log, systemd unit, `access` | `sudo open-agent-runtime daemon`, then `open-agent-runtime access claude-code` |
 | 3 ✅ | Policy YAML: schema, `policy generate` into `./policies/`, `policy check`, OpenShell export | generate, `vi`, check |
 | 4 ✅ | Enforcement: agent cgroup + nftables network allow list, quarantine/release (cgroup freeze), Claude Code PreToolUse hook for commands, `run --enforce` through OpenShell | blocked host fails, quarantine freezes |
 | 5 ✅ | Detections: ARTEX and offensive agent. SIEM: syslog (CEF) and webhook. Cloud mode from `.env`: AWS Bedrock agents and AgentCore runtimes, Azure AI Foundry/OpenAI | ARTEX in Docker is detected; `--cloud agents` |

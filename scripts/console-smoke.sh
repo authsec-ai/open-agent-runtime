@@ -19,9 +19,9 @@ set -euo pipefail
 : "${AUTHSEC_API:?}" "${AUTHSEC_WORKSPACE:?}" "${ADMIN_JWT_FILE:?}" "${INGEST_TOKEN_FILE:?}"
 out="${1:-$(mktemp -d)}"
 mkdir -p "$out"
-CGO_ENABLED=0 go build -o "$out/authsec-cli" ./cmd/authsec-cli
+CGO_ENABLED=0 go build -o "$out/open-agent-runtime" ./cmd/open-agent-runtime
 CGO_ENABLED=0 go build -o "$out/tcpfwd" ./scripts/tcpfwd
-docker build -q -t authsec-cli-enforce-test -f build/enforce-test.Dockerfile build/ >/dev/null
+docker build -q -t open-agent-runtime-enforce-test -f build/enforce-test.Dockerfile build/ >/dev/null
 install -m 600 "$ADMIN_JWT_FILE" "$out/admin.jwt"
 install -m 600 "$INGEST_TOKEN_FILE" "$out/ingest.token"
 
@@ -44,13 +44,13 @@ chmod +x /opt/goose/goose
 /opt/goose/goose >/out/goose.log 2>&1 &
 
 name="console-smoke-$(hostname)"
-reg=$(/out/authsec-cli connect --url "$API" --workspace "$WS" --name "$name" --token-file /out/ingest.token) || fail "connect: $reg"
+reg=$(/out/open-agent-runtime connect --url "$API" --workspace "$WS" --name "$name" --token-file /out/ingest.token) || fail "connect: $reg"
 echo "$reg"
 SRC=$(echo "$reg" | sed -n 's/.*(source \(.*\))/\1/p')
 [ -n "$SRC" ] || fail "no source id"
 stat -c '%a %n' /etc/authsec/connect.json
 
-/out/authsec-cli daemon --no-ebpf --poll 1s --policies none --log /var/lib/authsec/events.jsonl >/out/daemon.log 2>&1 &
+/out/open-agent-runtime daemon --no-ebpf --poll 1s --policies none --log /var/lib/authsec/events.jsonl >/out/daemon.log 2>&1 &
 DAEMON=$!
 sleep 6
 grep -q "connected to" /out/daemon.log || fail "daemon did not connect"
@@ -96,4 +96,4 @@ echo "PASS"
 EOF
 chmod +x "$out/inner.sh"
 docker run --rm --privileged --cgroupns=host --add-host=host.docker.internal:host-gateway \
-  -e PORT="$port" -e TARGET="$target" -e WS="$AUTHSEC_WORKSPACE" -v "$out":/out authsec-cli-enforce-test /out/inner.sh
+  -e PORT="$port" -e TARGET="$target" -e WS="$AUTHSEC_WORKSPACE" -v "$out":/out open-agent-runtime-enforce-test /out/inner.sh

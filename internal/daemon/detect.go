@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/detect"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/detect"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
 )
 
 const detectionWindow = time.Hour

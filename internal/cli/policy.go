@@ -19,11 +19,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
-	"github.com/authsec-ai/authsec-cli/internal/scan"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/scan"
 )
 
 const defaultPolicyDir = "policies"
@@ -52,9 +52,9 @@ func newPolicyGenerateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "generate",
 		Short: "Write one policy per agent from what it was seen doing",
-		Example: `  authsec-cli policy generate
-  authsec-cli policy generate --dir /etc/authsec/policies --since 72h
-  authsec-cli policy generate --agent claude-code --force`,
+		Example: `  open-agent-runtime policy generate
+  open-agent-runtime policy generate --dir /etc/authsec/policies --since 72h
+  open-agent-runtime policy generate --agent claude-code --force`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			w := cmd.OutOrStdout()
@@ -187,7 +187,7 @@ func newPolicyGenerateCmd() *cobra.Command {
 					"generate again: a defaults-only file you have not edited is replaced.\n")
 			}
 			if wrote > 0 {
-				fmt.Fprintf(w, "\nNext: review and edit them (vi %s/<agent>.yaml or authsec-cli policy edit <agent>),\nthen run: authsec-cli policy check --dir %s\n", dir, dir)
+				fmt.Fprintf(w, "\nNext: review and edit them (vi %s/<agent>.yaml or open-agent-runtime policy edit <agent>),\nthen run: open-agent-runtime policy check --dir %s\n", dir, dir)
 			}
 			if failed > 0 {
 				return ioErr(fmt.Errorf("%d policies could not be generated", failed))
@@ -216,8 +216,8 @@ func newPolicyCheckCmd() *cobra.Command {
 		Long: `Validates each policy (errors with line numbers) and replays the daemon's
 recent activity against it: which destinations, files and commands it would
 deny or send for approval. Exit code 1 if any policy has errors.`,
-		Example: `  authsec-cli policy check
-  authsec-cli policy check policies/claude-code.yaml --since 72h`,
+		Example: `  open-agent-runtime policy check
+  open-agent-runtime policy check policies/claude-code.yaml --since 72h`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			w := cmd.OutOrStdout()
 			var files []*policy.File
@@ -231,7 +231,7 @@ deny or send for approval. Exit code 1 if any policy has errors.`,
 					return ioErr(err)
 				}
 				if len(files) == 0 {
-					return usageErr("no policy files in %s (run 'authsec-cli policy generate')", dir)
+					return usageErr("no policy files in %s (run 'open-agent-runtime policy generate')", dir)
 				}
 			}
 			if logPath == "" {
@@ -294,7 +294,7 @@ deny or send for approval. Exit code 1 if any policy has errors.`,
 			if asJSON {
 				enc := json.NewEncoder(w)
 				enc.SetIndent("", "  ")
-				if err := enc.Encode(map[string]any{"schema": "authsec-cli.policy-check/v1", "results": results}); err != nil {
+				if err := enc.Encode(map[string]any{"schema": "open-agent-runtime.policy-check/v1", "results": results}); err != nil {
 					return err
 				}
 			} else {
@@ -370,7 +370,7 @@ func newPolicyEditCmd() *cobra.Command {
 				path = filepath.Join(dir, path+".yaml")
 			}
 			if _, err := os.Stat(path); err != nil {
-				return usageErr("%s: no such policy (run 'authsec-cli policy generate')", path)
+				return usageErr("%s: no such policy (run 'open-agent-runtime policy generate')", path)
 			}
 			editor := firstNonEmpty(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi")
 			in := bufio.NewReader(cmd.InOrStdin())
@@ -410,11 +410,11 @@ func newPolicyTestCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "test AGENT",
 		Short: "Ask a policy one question: may the agent connect, open, run, start or load this?",
-		Example: `  authsec-cli policy test claude-code --host api.anthropic.com --port 443
-  authsec-cli policy test claude-code --file ~/.aws/credentials
-  authsec-cli policy test claude-code --command "git push --force origin main"
-  authsec-cli policy test codex --mcp github
-  authsec-cli policy test codex --program /usr/bin/curl`,
+		Example: `  open-agent-runtime policy test claude-code --host api.anthropic.com --port 443
+  open-agent-runtime policy test claude-code --file ~/.aws/credentials
+  open-agent-runtime policy test claude-code --command "git push --force origin main"
+  open-agent-runtime policy test codex --mcp github
+  open-agent-runtime policy test codex --program /usr/bin/curl`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			files, err := policy.LoadDir(dir)
@@ -423,7 +423,7 @@ func newPolicyTestCmd() *cobra.Command {
 			}
 			p, err := policy.NewSet(files).For(args[0])
 			if err != nil {
-				return &ExitError{Code: ExitSignal, Err: fmt.Errorf("%s: %v (the default policy is not used instead); run 'authsec-cli policy check'", args[0], err)}
+				return &ExitError{Code: ExitSignal, Err: fmt.Errorf("%s: %v (the default policy is not used instead); run 'open-agent-runtime policy check'", args[0], err)}
 			}
 			if p == nil {
 				return usageErr("no usable policy for %s in %s (and no default.yaml)", args[0], dir)
@@ -503,8 +503,8 @@ func newPolicyExportCmd() *cobra.Command {
 'openshell sandbox create --policy'. OpenShell allows only what is listed: deny
 rules, commands and MCP servers cannot be carried over, and each such case is
 listed as a note at the top of the file and on stderr.`,
-		Example: `  authsec-cli policy export claude-code --openshell -o claude-code.openshell.yaml
-  authsec-cli policy export codex --openshell --binary /usr/lib/node_modules/@openai/codex/bin/codex.js --home /home/sandbox`,
+		Example: `  open-agent-runtime policy export claude-code --openshell -o claude-code.openshell.yaml
+  open-agent-runtime policy export codex --openshell --binary /usr/lib/node_modules/@openai/codex/bin/codex.js --home /home/sandbox`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !openshell {
@@ -519,7 +519,7 @@ listed as a note at the top of the file and on stderr.`,
 				for _, i := range f.Issues {
 					fmt.Fprintf(cmd.ErrOrStderr(), "  %s\n", i)
 				}
-				return &ExitError{Code: ExitSignal, Err: fmt.Errorf("%s has errors; fix them first (authsec-cli policy check)", path)}
+				return &ExitError{Code: ExitSignal, Err: fmt.Errorf("%s has errors; fix them first (open-agent-runtime policy check)", path)}
 			}
 			exp, err := policy.ExportOpenShell(f.Policy, policy.OpenShellOptions{Home: home, Binaries: binaries, Source: path})
 			if err != nil {

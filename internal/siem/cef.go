@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // Escaping follows "Implementing ArcSight Common Event Format (CEF)",
@@ -22,7 +22,7 @@ import (
 // FormatCEF renders r as one CEF:0 line with no trailing newline.
 func FormatCEF(r events.Record, version, host string) string {
 	var b strings.Builder
-	b.WriteString("CEF:0|AuthSec|Agent Kit|")
+	b.WriteString("CEF:0|AuthSec|Open Agent Runtime|")
 	b.WriteString(cefHeader(clip(version, 31)))
 	b.WriteByte('|')
 	b.WriteString(cefHeader(clip(signature(r), 1023)))

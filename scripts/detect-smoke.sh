@@ -9,8 +9,8 @@
 set -euo pipefail
 out="${1:-$(mktemp -d)}"
 mkdir -p "$out/pol"
-CGO_ENABLED=0 go build -o "$out/authsec-cli" ./cmd/authsec-cli
-docker build -q -t authsec-cli-enforce-test -f build/enforce-test.Dockerfile build/ >/dev/null
+CGO_ENABLED=0 go build -o "$out/open-agent-runtime" ./cmd/open-agent-runtime
+docker build -q -t open-agent-runtime-enforce-test -f build/enforce-test.Dockerfile build/ >/dev/null
 cat > "$out/pol/default.yaml" <<'EOF'
 apiVersion: authsec.ai/v1
 kind: AgentPolicy
@@ -36,10 +36,10 @@ chmod +x /opt/goose/goose
 /opt/goose/goose > /out/goose.log 2>&1 &
 GOOSE=$!
 sleep 1
-/out/authsec-cli daemon --no-ebpf --poll 1s --policies /out/pol --log /out/events.jsonl --quarantine-threats --siem syslog+tcp://127.0.0.1:6601 >/out/daemon.log 2>&1 &
+/out/open-agent-runtime daemon --no-ebpf --poll 1s --policies /out/pol --log /out/events.jsonl --quarantine-threats --siem syslog+tcp://127.0.0.1:6601 >/out/daemon.log 2>&1 &
 DAEMON=$!
 sleep 4
-echo "== one-shot detect"; /out/authsec-cli detect; echo "(exit $?)"
+echo "== one-shot detect"; /out/open-agent-runtime detect; echo "(exit $?)"
 grep '"type":"detection"' /out/events.jsonl | grep -q '"rule":"artex_present"' || fail "renamed ARTEX not detected"
 grep '"type":"agent_started"' /out/events.jsonl | grep -q '"id":"artex"' || fail "ARTEX not followed as an agent"
 echo "== agent runs nmap"; touch /tmp/scan; sleep 4
@@ -48,13 +48,13 @@ G=$(ls -d /sys/fs/cgroup/authsec/goose-$GOOSE* 2>/dev/null | head -1)
 [ -n "$G" ] && grep -q "frozen 1" $G/cgroup.events || fail "the agent was not quarantined after the detection"
 echo "quarantined: $G"
 n1=$(wc -l < /out/goose.log); sleep 3; n2=$(wc -l < /out/goose.log); [ "$n1" = "$n2" ] || fail "quarantined agent kept running"
-echo "== SIEM (CEF over syslog TCP)"; grep -c 'CEF:0|AuthSec|Agent Kit' /out/siem.txt; grep -o 'CEF:0|AuthSec|Agent Kit|[^|]*|detection[^|]*|[^|]*|[0-9]*' /out/siem.txt | sort -u
+echo "== SIEM (CEF over syslog TCP)"; grep -c 'CEF:0|AuthSec|Open Agent Runtime' /out/siem.txt; grep -o 'CEF:0|AuthSec|Open Agent Runtime|[^|]*|detection[^|]*|[^|]*|[0-9]*' /out/siem.txt | sort -u
 grep -q 'artex_present' /out/siem.txt || fail "detection not forwarded to the SIEM"
-/out/authsec-cli release goose >/dev/null 2>&1 || /out/authsec-cli release $GOOSE >/dev/null
+/out/open-agent-runtime release goose >/dev/null 2>&1 || /out/open-agent-runtime release $GOOSE >/dev/null
 kill -TERM $DAEMON; wait $DAEMON 2>/dev/null
 kill $GOOSE $ART 2>/dev/null; sleep 1
 rmdir /sys/fs/cgroup/authsec/* /sys/fs/cgroup/authsec 2>/dev/null || true
 echo PASS
 EOF
 chmod +x "$out/inner.sh"
-docker run --rm --privileged --cgroupns=host -v "$out":/out authsec-cli-enforce-test /out/inner.sh
+docker run --rm --privileged --cgroupns=host -v "$out":/out open-agent-runtime-enforce-test /out/inner.sh

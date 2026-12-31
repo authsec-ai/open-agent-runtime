@@ -12,13 +12,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // Syslog facility 4 (security/authorization messages, RFC 5424 6.2.1).
 const facility = 4
 
-const appName = "authsec-agentkit"
+const appName = "open-agent-runtime"
 
 // syslogT sends RFC 5424 messages with a CEF payload. UDP sends one
 // message per datagram; TCP and TLS use octet-counting framing (RFC 6587
@@ -125,7 +125,7 @@ func (t *syslogT) close() error {
 }
 
 // formatSyslog renders r as an RFC 5424 message whose MSG is FormatCEF:
-// <PRI>1 TIMESTAMP HOSTNAME authsec-agentkit - TYPE - CEF:0|...
+// <PRI>1 TIMESTAMP HOSTNAME open-agent-runtime - TYPE - CEF:0|...
 func formatSyslog(r events.Record, version, host string) string {
 	t := r.Time
 	if t.IsZero() {

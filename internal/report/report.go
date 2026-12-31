@@ -6,11 +6,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
 )
 
 // Schema names the JSON report format.
-const Schema = "authsec-cli.scan/v1"
+const Schema = "open-agent-runtime.scan/v1"
 
 // Machine describes where the scan ran. ID is the hashed machine id, never
 // the OS one.

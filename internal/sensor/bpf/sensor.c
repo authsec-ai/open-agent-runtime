@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 //
-// authsec-cli sensor. Tracepoints only (no kprobes), so one CO-RE object runs
+// open-agent-runtime sensor. Tracepoints only (no kprobes), so one CO-RE object runs
 // on amd64 and arm64 kernels with BTF (5.8+ for the ring buffer).
 //
 // What reaches user space:

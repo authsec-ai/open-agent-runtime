@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 )
 
 const planted = "sk-ant-api03-PLANTEDsecretVALUEdoNOTleak0123456789"

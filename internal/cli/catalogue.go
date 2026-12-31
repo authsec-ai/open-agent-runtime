@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/catalogue"
-	"github.com/authsec-ai/authsec-cli/internal/collect"
+	"github.com/authsec-ai/open-agent-runtime/internal/catalogue"
+	"github.com/authsec-ai/open-agent-runtime/internal/collect"
 )
 
 func newCatalogueCmd() *cobra.Command {

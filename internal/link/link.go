@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
-	"github.com/authsec-ai/authsec-cli/internal/siem"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/siem"
 )
 
 // SourceKind is the discovery source kind of a machine.
@@ -135,7 +135,7 @@ func (l *Link) SetAgents(agents []events.Agent, rt map[string]any) {
 }
 
 // SetSandboxes is the agents running in sandboxes started by
-// `authsec-cli run`; each agent's sighting lists its sandboxes.
+// `open-agent-runtime run`; each agent's sighting lists its sandboxes.
 func (l *Link) SetSandboxes(s []control.Sandbox) {
 	cp := append([]control.Sandbox(nil), s...)
 	l.mu.Lock()

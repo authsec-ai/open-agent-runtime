@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
-	"github.com/authsec-ai/authsec-cli/internal/report"
-	"github.com/authsec-ai/authsec-cli/internal/scan"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/report"
+	"github.com/authsec-ai/open-agent-runtime/internal/scan"
 )
 
 func newAgentsCmd() *cobra.Command {
@@ -31,9 +31,9 @@ LLM API. Each agent shows the MCP servers and processes it started and what it
 is connected to. Agents found only in configuration are listed as installed.
 
 Run with sudo to see the agents of every user.`,
-		Example: `  authsec-cli agents
-  authsec-cli agents --json
-  authsec-cli agents --watch 5s`,
+		Example: `  open-agent-runtime agents
+  open-agent-runtime agents --json
+  open-agent-runtime agents --watch 5s`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opt := agentsOptions{all: all, noDNS: noDNS, installed: !noInstalled}

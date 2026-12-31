@@ -8,11 +8,11 @@ set -euo pipefail
 out="${1:-$(mktemp -d)}"
 secs="${SECS:-25}"
 mkdir -p "$out"
-CGO_ENABLED=0 go build -o "$out/authsec-cli" ./cmd/authsec-cli
+CGO_ENABLED=0 go build -o "$out/open-agent-runtime" ./cmd/open-agent-runtime
 docker rm -f askit-smoke >/dev/null 2>&1 || true
 docker run -d --name askit-smoke --privileged --pid=host --network host \
   -v /etc/passwd:/etc/passwd:ro -v "$out":/out ubuntu:24.04 \
-  sh -c 'mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; exec /out/authsec-cli daemon run --log /out/events.jsonl' >/dev/null
+  sh -c 'mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; exec /out/open-agent-runtime daemon run --log /out/events.jsonl' >/dev/null
 trap 'docker rm -f askit-smoke >/dev/null 2>&1 || true' EXIT
 sleep 3
 

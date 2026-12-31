@@ -5,10 +5,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/collect"
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/report"
-	"github.com/authsec-ai/authsec-cli/internal/scan"
+	"github.com/authsec-ai/open-agent-runtime/internal/collect"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/report"
+	"github.com/authsec-ai/open-agent-runtime/internal/scan"
 )
 
 // onlyNames maps --only values to finding kinds.
@@ -33,10 +33,10 @@ func newScanCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Scan this machine and print what was found (sends nothing)",
-		Example: `  authsec-cli scan
-  authsec-cli scan --project ~/work/payments-api
-  authsec-cli scan --json > report.json
-  authsec-cli scan --only mcp,policies`,
+		Example: `  open-agent-runtime scan
+  open-agent-runtime scan --project ~/work/payments-api
+  open-agent-runtime scan --json > report.json
+  open-agent-runtime scan --only mcp,policies`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var kinds []finding.Kind

@@ -42,7 +42,7 @@ func Enroll(ctx context.Context, apiURL, token, stateDir, version string) (*Stat
 	}
 	nonce := randomToken()
 	host, _ := os.Hostname()
-	hints := map[string]any{"hostname": host, "os": runtime.GOOS, "arch": runtime.GOARCH, "agent": "authsec-cli " + version}
+	hints := map[string]any{"hostname": host, "os": runtime.GOOS, "arch": runtime.GOARCH, "agent": "open-agent-runtime " + version}
 	if k := kernelRelease(); k != "" {
 		hints["kernel"] = k
 	}

@@ -40,7 +40,7 @@ func NewClient(base, version string) (*Client, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	return &Client{base: u.String(), ua: "authsec-local/" + version + " (authsec-cli)", http: &http.Client{
+	return &Client{base: u.String(), ua: "authsec-local/" + version + " (open-agent-runtime)", http: &http.Client{
 		Transport:     tr,
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

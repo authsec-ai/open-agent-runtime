@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // Claude Code PreToolUse hook (code.claude.com/docs hooks; see
@@ -298,7 +298,7 @@ func HookOutput(d HookDecision, mode string) []byte {
 	if mode != policy.Enforce || d.Action == policy.Allow {
 		return nil
 	}
-	reason := fmt.Sprintf("AuthSec policy (%s): %s %s", d.Rule, verb(d), clip(d.What, 200))
+	reason := fmt.Sprintf("Open Agent Runtime policy (%s): %s %s", d.Rule, verb(d), clip(d.What, 200))
 	out := map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            "PreToolUse",
 		"permissionDecision":       d.Action, // deny | ask
@@ -343,7 +343,7 @@ func ClaudeManagedDir(goos string) string {
 	return "/etc/claude-code/managed-settings.d"
 }
 
-// ClaudeDropIn is the file authsec-cli owns among the drop-ins.
+// ClaudeDropIn is the file open-agent-runtime owns among the drop-ins.
 func ClaudeDropIn() string { return filepath.Join(ClaudeManagedDir(runtime.GOOS), "50-authsec.json") }
 
 var mcpServerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)

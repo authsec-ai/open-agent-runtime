@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/report"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/report"
 )
 
 var shaRE = regexp.MustCompile(`"file_sha256": "[0-9a-f]{64}"`)

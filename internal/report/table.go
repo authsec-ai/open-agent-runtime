@@ -8,7 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
 )
 
 var kindLabel = map[finding.Kind]string{
@@ -44,7 +44,7 @@ func Table(w io.Writer, r *Report, displayName func(tool string) string) error {
 	}
 	sort.Strings(tools)
 
-	fmt.Fprintf(w, "authsec-cli scan · %s (%s/%s) · catalogue %s\n\n", r.Machine.Hostname, r.Machine.OS, r.Machine.Arch, r.CatalogueVersion)
+	fmt.Fprintf(w, "open-agent-runtime scan · %s (%s/%s) · catalogue %s\n\n", r.Machine.Hostname, r.Machine.OS, r.Machine.Arch, r.CatalogueVersion)
 	if len(tools) == 0 {
 		fmt.Fprintln(w, "No AI agents found.")
 	}

@@ -1,4 +1,4 @@
-module github.com/authsec-ai/authsec-cli
+module github.com/authsec-ai/open-agent-runtime
 
 go 1.23
 

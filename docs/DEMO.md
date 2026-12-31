@@ -1,4 +1,4 @@
-# AuthSec Agent Kit: demo
+# Open Agent Runtime: demo
 
 About 20 minutes. Linux machine with root, kernel 5.8+, an AI agent installed
 (Claude Code or Codex), and a console login with discovery:admin.
@@ -6,25 +6,25 @@ About 20 minutes. Linux machine with root, kernel 5.8+, an AI agent installed
 ## 1. Install and discover (local)
 
 ```sh
-curl -fsSL https://github.com/authsec-ai/authsec-cli/releases/latest/download/install.sh | sudo sh
-authsec-cli agents                  # agents running now, and installed
-authsec-cli scan                    # their settings, MCP servers, risks
-sudo authsec-cli daemon install     # eBPF sensor as a service (about 22 MB, under 2% CPU)
-authsec-cli access claude-code      # after a few minutes: files, hosts, services, programs
+curl -fsSL https://github.com/authsec-ai/open-agent-runtime/releases/latest/download/install.sh | sudo sh
+open-agent-runtime agents                  # agents running now, and installed
+open-agent-runtime scan                    # their settings, MCP servers, risks
+sudo open-agent-runtime daemon install     # eBPF sensor as a service (about 22 MB, under 2% CPU)
+open-agent-runtime access claude-code      # after a few minutes: files, hosts, services, programs
 ```
 
 ## 2. Policy and enforcement (local)
 
 ```sh
-authsec-cli policy generate         # ./policies/<agent>.yaml from what was seen
-authsec-cli policy edit claude-code # vi; checked on save. Set mode: enforce, deny a host
+open-agent-runtime policy generate         # ./policies/<agent>.yaml from what was seen
+open-agent-runtime policy edit claude-code # vi; checked on save. Set mode: enforce, deny a host
 sudo install -D -m 644 -t /etc/authsec/policies policies/*.yaml   # the service reads /etc/authsec/policies
-sudo authsec-cli enforce reload
+sudo open-agent-runtime enforce reload
 curl https://<denied host>          # from inside the agent: blocked, logged
-sudo authsec-cli quarantine claude-code   # frozen, no network
-sudo authsec-cli release claude-code
-authsec-cli run --enforce -- claude # re-run confined: files and ports by Landlock
-sudo authsec-cli enforce claude install   # Claude Code hook: every tool call checked
+sudo open-agent-runtime quarantine claude-code   # frozen, no network
+sudo open-agent-runtime release claude-code
+open-agent-runtime run --enforce -- claude # re-run confined: files and ports by Landlock
+sudo open-agent-runtime enforce claude install   # Claude Code hook: every tool call checked
 ```
 
 ## 3. Console (control plane)
@@ -41,9 +41,9 @@ sudo authsec-cli enforce claude install   # Claude Code hook: every tool call ch
 ## 4. Threats and SIEM
 
 ```sh
-sudo authsec-cli daemon install --quarantine-threats --siem syslog+tls://siem:6514
-authsec-cli detect                  # start ARTEX (or nmap from an agent): detected
-authsec-cli logs --since 1h --format cef
+sudo open-agent-runtime daemon install --quarantine-threats --siem syslog+tls://siem:6514
+open-agent-runtime detect                  # start ARTEX (or nmap from an agent): detected
+open-agent-runtime logs --since 1h --format cef
 ```
 
 The detection shows in the console's Logs (ASI10 Rogue agents) and in the SIEM.
@@ -51,8 +51,8 @@ The detection shows in the console's Logs (ASI10 Rogue agents) and in the SIEM.
 ## 5. Cloud agents
 
 ```sh
-authsec-cli cloud agents --env .env           # Bedrock, AgentCore, Azure OpenAI, AI Foundry
-authsec-cli cloud quarantine my-agent --apply # AWS: deny-all on the agent's role
+open-agent-runtime cloud agents --env .env           # Bedrock, AgentCore, Azure OpenAI, AI Foundry
+open-agent-runtime cloud quarantine my-agent --apply # AWS: deny-all on the agent's role
 ```
 
 ## Checks behind the demo

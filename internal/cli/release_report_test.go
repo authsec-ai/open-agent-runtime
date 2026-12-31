@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/enforce"
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 const consoleFile = "/var/lib/authsec/console-policies/codex.yaml"
@@ -36,9 +36,9 @@ func TestReportReleaseOfNothing(t *testing.T) {
 	msg := err.Error()
 	for _, want := range []string{
 		"nothing released: Codex is not quarantined",
-		"did you mean codex? (sudo authsec-cli release codex)",
+		"did you mean codex? (sudo open-agent-runtime release codex)",
 		"codex stays enforced by its policy codex from the AuthSec console",
-		"sudo authsec-cli disconnect",
+		"sudo open-agent-runtime disconnect",
 		"release lifts only a quarantine, not a policy",
 	} {
 		if !strings.Contains(msg, want) {

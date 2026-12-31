@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/catalogue"
-	"github.com/authsec-ai/authsec-cli/internal/collect"
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/fsread"
-	"github.com/authsec-ai/authsec-cli/internal/report"
-	"github.com/authsec-ai/authsec-cli/internal/rules"
+	"github.com/authsec-ai/open-agent-runtime/internal/catalogue"
+	"github.com/authsec-ai/open-agent-runtime/internal/collect"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/fsread"
+	"github.com/authsec-ai/open-agent-runtime/internal/report"
+	"github.com/authsec-ai/open-agent-runtime/internal/rules"
 )
 
 // Options configures a scan. Zero values mean "this machine, this user".

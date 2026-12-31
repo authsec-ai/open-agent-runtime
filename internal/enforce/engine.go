@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // CgroupAPI is the part of Cgroups the engine uses (faked in tests).
@@ -778,7 +778,7 @@ func (e *Engine) fail(format string, a ...any) {
 	e.LastError = msg
 }
 
-// Status is what `authsec-cli enforce status` shows.
+// Status is what `open-agent-runtime enforce status` shows.
 type Status struct {
 	Active   bool     `json:"active"`
 	Policies []string `json:"policies"`

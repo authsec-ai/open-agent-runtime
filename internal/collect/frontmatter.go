@@ -6,7 +6,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/authsec-ai/authsec-cli/internal/parse"
+	"github.com/authsec-ai/open-agent-runtime/internal/parse"
 )
 
 // frontMatter is the YAML header of a Markdown file (skills, sub-agents,

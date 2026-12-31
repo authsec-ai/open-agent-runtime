@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
 	"gopkg.in/yaml.v3"
 )
 

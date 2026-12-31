@@ -39,7 +39,7 @@ Each claim was read from the source and then checked by a second reviewer.
   - Linux 6.2+ (Landlock ABI 3) or macOS on Apple Silicon.
   - Docker 28+, Podman 5, or a microVM.
 
-`authsec-cli policy export --openshell` writes this format. Whatever it cannot carry over is listed as `# note:` lines.
+`open-agent-runtime policy export --openshell` writes this format. Whatever it cannot carry over is listed as `# note:` lines.
 
 ## Claude Code
 
@@ -73,7 +73,7 @@ Each claim was read from the source and then checked by a second reviewer.
   - **Sandbox escapes:** set `sandbox.allowUnsandboxedCommands: false`, otherwise Claude retries blocked commands outside the sandbox. Set `sandbox.failIfUnavailable: true`, otherwise commands run unsandboxed when bubblewrap or socat are missing.
   - **Tools outside the sandbox:** Read, Edit, Write, WebFetch, local MCP servers and hooks run outside Claude's sandbox. Permission rules and the hook cover them; OpenShell covers everything.
 
-## authsec-cli enforcement: what is and is not covered
+## open-agent-runtime enforcement: what is and is not covered
 
 Checked with `make ebpf-test`-style container runs (root, real kernel) and on Ubuntu with Landlock ABI 8.
 
@@ -96,12 +96,12 @@ Checked with `make ebpf-test`-style container runs (root, real kernel) and on Ub
   - To allow it, install this profile as root:
 
 ```
-# /etc/apparmor.d/authsec-cli   (then: sudo apparmor_parser -r /etc/apparmor.d/authsec-cli)
+# /etc/apparmor.d/open-agent-runtime   (then: sudo apparmor_parser -r /etc/apparmor.d/open-agent-runtime)
 abi <abi/4.0>,
 include <tunables/global>
-profile authsec-cli /usr/local/bin/authsec-cli flags=(unconfined) {
+profile open-agent-runtime /usr/local/bin/open-agent-runtime flags=(unconfined) {
   userns,
-  include if exists <local/authsec-cli>
+  include if exists <local/open-agent-runtime>
 }
 ```
 - **Claude Code:**

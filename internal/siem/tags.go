@@ -3,7 +3,7 @@ package siem
 import (
 	"sort"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // OWASP risk tags. IDs and names come from:

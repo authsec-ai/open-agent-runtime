@@ -12,12 +12,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/collector"
+	"github.com/authsec-ai/open-agent-runtime/internal/collector"
 )
 
 // LocalAlias is the collector's name in the console's enrollment command
 // (`authsec-local run --enrollment-token-file F`). Run under that name,
-// authsec-cli reads `run`, `enroll` and `status` as the collector's.
+// open-agent-runtime reads `run`, `enroll` and `status` as the collector's.
 const LocalAlias = "authsec-local"
 
 // AliasArgs rewrites the arguments of a binary invoked as authsec-local.
@@ -117,10 +117,10 @@ authsec.runtime.v1 template is accepted. What it applied is reported back.
 
 The credential lasts 24 hours and is rotated automatically, signed with the
 installation key kept in the state folder (0600).`,
-		Example: `  sudo AUTHSEC_URL=https://api.authsec.ai authsec-cli collector run --enrollment-token-file /tmp/t
+		Example: `  sudo AUTHSEC_URL=https://api.authsec.ai open-agent-runtime collector run --enrollment-token-file /tmp/t
   # the console's command, unchanged:
   authsec-local run --enrollment-token-file /tmp/t
-  authsec-cli collector status`,
+  open-agent-runtime collector status`,
 	}
 
 	var url, tokenFile, dir string
@@ -146,7 +146,7 @@ installation key kept in the state folder (0600).`,
 		Use:   "run [--url URL] [--enrollment-token-file FILE] [--state-dir DIR] [daemon flags]",
 		Short: "Enroll if needed, then follow agents and sync with the control plane",
 		Long: `Enrolls with --enrollment-token-file when this machine is not enrolled yet,
-then runs the daemon (see 'authsec-cli daemon --help' for its flags) with the
+then runs the daemon (see 'open-agent-runtime daemon --help' for its flags) with the
 control plane as its uplink.`,
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

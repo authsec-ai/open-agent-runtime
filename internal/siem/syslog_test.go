@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // set changes a package variable for one test.
@@ -37,7 +37,7 @@ func sample(n int) []events.Record {
 	return out
 }
 
-var syslogLine = regexp.MustCompile(`^<(\d+)>1 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z (\S+) authsec-agentkit - (\S+) - (CEF:0\|.*)$`)
+var syslogLine = regexp.MustCompile(`^<(\d+)>1 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z (\S+) open-agent-runtime - (\S+) - (CEF:0\|.*)$`)
 
 // readFrames reads n octet-counted frames (RFC 6587) from c.
 func readFrames(t *testing.T, c net.Conn, n int) []string {
@@ -254,7 +254,7 @@ func TestSyslogReconnects(t *testing.T) {
 func TestFormatSyslog(t *testing.T) {
 	r := events.Record{Time: t0, Type: events.Detection, Rule: "artex_present", Severity: "high"}
 	m := formatSyslog(r, "1.0", "bad host\nname")
-	want := "<34>1 2026-11-13T10:00:00.123Z badhostname authsec-agentkit - detection - CEF:0|AuthSec|Agent Kit|1.0|detection:artex_present|"
+	want := "<34>1 2026-11-13T10:00:00.123Z badhostname open-agent-runtime - detection - CEF:0|AuthSec|Open Agent Runtime|1.0|detection:artex_present|"
 	if !strings.HasPrefix(m, want) {
 		t.Fatalf("got %q", m)
 	}

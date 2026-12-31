@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
 )
 
 // The access table lists every pid only when there are few: an agent that

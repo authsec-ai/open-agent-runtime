@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/execguard"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/execguard"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // ExecGuard is the part of execguard.Guard the engine uses (faked in tests).

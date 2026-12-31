@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/parse"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/parse"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 )
 
 // Confidence levels.
