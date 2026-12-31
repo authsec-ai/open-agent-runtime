@@ -21,6 +21,9 @@ import (
 
 // --- Codex, Gemini CLI, GitHub Copilot, Cursor ---
 
+// hookFiles are the files of an agent; tests point it at files of their own.
+var hookFiles = enforce.HookFiles
+
 func newEnforceToolsCmd() *cobra.Command {
 	var dir, bin string
 	var all bool
@@ -55,21 +58,29 @@ Agents: ` + strings.Join(names, ", ") + ` (for Claude Code: 'enforce claude')`,
 		}
 		return out, nil
 	}
+	// One agent's bad file does not stop the others: every error is returned
+	// at the end. The rest of that agent's files are left, as they go together.
 	each := func(args []string, f func(enforce.HookAgent, enforce.HookFile) error) error {
 		agents, err := pick(args)
 		if err != nil {
 			return err
 		}
+		var errs []error
 		for _, a := range agents {
-			files := enforce.HookFiles(a.ID, runtime.GOOS)
+			files := hookFiles(a.ID, runtime.GOOS)
 			if len(files) == 0 {
 				return usageErr("'enforce tools' supports Linux and macOS, not %s", runtime.GOOS)
 			}
 			for _, file := range files {
 				if err := f(a, file); err != nil {
-					return err
+					errs = append(errs, err)
+					break
 				}
 			}
+		}
+		if len(errs) > 0 {
+			// Wrapped once more: Execute prints the outermost ExitError only.
+			return ioErr(errors.Join(errs...))
 		}
 		return nil
 	}
@@ -95,11 +106,11 @@ Agents: ` + strings.Join(names, ", ") + ` (for Claude Code: 'enforce claude')`,
 				}
 				return nil
 			})
-			if err != nil {
-				return err
-			}
 			for _, n := range append(notes, byHand...) {
 				fmt.Fprintf(out, "note: %s\n", n)
+			}
+			if err != nil {
+				return err
 			}
 			fmt.Fprintln(out, "It applies to sessions started from now on.")
 			return nil

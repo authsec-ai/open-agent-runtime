@@ -474,6 +474,8 @@ This adds a hook to the agent's machine-wide settings, on Linux and macOS. Befor
 a tool runs, the hook applies the agent's policy to its shell command, files, web
 address or MCP server. It blocks only when the policy's mode is `enforce`; other
 settings in the file are kept. It applies to sessions started afterwards.
+A file that cannot be changed is reported, the other agents are still done, and
+the command exits non-zero. `uninstall` does not touch a file without the hook.
 
 | Agent | File | A command that needs approval (`ask`) |
 |---|---|---|

@@ -19,6 +19,7 @@ import (
 
 	"github.com/authsec-ai/open-agent-runtime/internal/collector"
 	"github.com/authsec-ai/open-agent-runtime/internal/daemon"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/link"
 	"github.com/authsec-ai/open-agent-runtime/internal/siem"
@@ -307,12 +308,11 @@ func installService(w io.Writer, logPath string, extra []string) error {
 	}
 	// The unit makes these writable; systemd refuses to start a service whose
 	// ReadWritePaths are missing, so they exist before it starts.
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-	}{{filepath.Dir(logPath), 0o755}, {connDir, 0o755}, {SystemPolicyDir, 0o755}} {
-		if err := os.MkdirAll(d.path, d.mode); err != nil {
-			return ioErr(fmt.Errorf("create %s: %w", d.path, err))
+	// The hooks, run as the agent's user, read the policies: a strict umask
+	// must not hide them.
+	for _, d := range []string{filepath.Dir(logPath), connDir, SystemPolicyDir} {
+		if err := enforce.MkdirReadable(d); err != nil {
+			return ioErr(fmt.Errorf("create %s: %w", d, err))
 		}
 	}
 	if err := os.WriteFile(unitPath, []byte(unit(installPath, logPath, tail)), 0o644); err != nil {
@@ -409,6 +409,10 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	}
 	tmp := dst + ".new"
 	if err := os.WriteFile(tmp, b, mode); err != nil {
+		return err
+	}
+	// The umask must not take the mode away: the hooks run the copied binary.
+	if err := os.Chmod(tmp, mode); err != nil {
 		return err
 	}
 	return os.Rename(tmp, dst)

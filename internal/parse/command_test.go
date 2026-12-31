@@ -22,3 +22,28 @@ func TestCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandLogins(t *testing.T) {
+	for _, c := range []string{
+		`docker login -u x -p HUNTER2`, `sudo docker login registry.example.com -u x -p 'a HUNTER2'`, `docker login -pHUNTER2`, `docker login -p=HUNTER2`,
+		`docker --config /tmp/d login -u x -p "HUNTER2" r`, "docker login -u x \\\n  -p HUNTER2", `podman login -u x -p HUNTER2 quay.io`,
+		`helm registry login r.example.com -u x -p HUNTER2`, `az login --service-principal -u x -p HUNTER2 --tenant t`, `oc login -u x -p HUNTER2`,
+		`mysql -pHUNTER2`, `mysql -u root -p'a HUNTER2' db`, `mysqldump -p"HUNTER2" db`,
+		`curl -u user:HUNTER2 https://x`, `curl -sSu user:HUNTER2 https://x`, `curl -uuser:HUNTER2 x`, `curl -u "user:a HUNTER2" x`, `curl -U user:HUNTER2 x`,
+		`redis-cli -h h -a HUNTER2 ping`, `mongosh -u x -p HUNTER2`, `openssl enc -pass pass:HUNTER2`,
+	} {
+		if got := Command(c); strings.Contains(got, "HUNTER2") {
+			t.Errorf("%s -> %s", c, got)
+		}
+	}
+	for _, c := range []string{
+		"mkdir -p dir", "ssh -p 22 host", "scp -P 22 a h:b", "cp -p a b", "docker run -p 80:80 nginx", "docker run -d --name login -p 80:80 nginx",
+		"docker compose -p proj up", "podman run -p 8080:80 login", "docker login registry.example.com && mkdir -p dir", "docker login r\nmkdir -p dir",
+		"mysql -u root -p db", "mysql -h h -P 3306 db", "mysql db\nmkdir -pv dir", "curl -sS -u user https://host:8080/p", "curl -o a:b https://x",
+		"redis-cli -h h get a", "az group list", "helm upgrade -i x y -f v.yaml",
+	} {
+		if got := Command(c); got != strings.Join(strings.Fields(c), " ") {
+			t.Errorf("%s -> %s", c, got)
+		}
+	}
+}

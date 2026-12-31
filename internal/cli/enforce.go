@@ -300,10 +300,10 @@ func newEnforceClaudeCmd() *cobra.Command {
 				return err
 			}
 			b, _ := json.MarshalIndent(s, "", "  ")
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := enforce.MkdirReadable(filepath.Dir(path)); err != nil {
 				return ioErr(fmt.Errorf("%w (run with sudo)", err))
 			}
-			if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+			if err := enforce.WriteReadable(path, append(b, '\n')); err != nil {
 				return ioErr(fmt.Errorf("%w (run with sudo)", err))
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\n", path)
