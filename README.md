@@ -8,6 +8,8 @@ it may reach, which files it may open, which commands and programs it may run.
 It is one binary, `open-agent-runtime`. It works on its own, with nothing sent
 anywhere, or connected to the [AuthSec](https://authsec.ai) console.
 
+Free and open source under the [Apache License 2.0](LICENSE).
+
 > Until v0.2.0 this program was called `authsec-cli` (AuthSec Agent Kit).
 > See [Upgrading from authsec-cli](#upgrading-from-authsec-cli).
 
@@ -30,6 +32,7 @@ anywhere, or connected to the [AuthSec](https://authsec.ai) console.
 - [Security and limits](#security-and-limits)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
+- [License](#license)
 
 ## Quick start
 
@@ -786,3 +789,12 @@ is the content of `dist/`, uploaded to a GitHub release with the same tag.
 
 More: [demo](docs/DEMO.md) · [host collector](docs/COLLECTOR.md) ·
 [enforcement notes](docs/notes/enforcement-formats.md) · [plan](docs/PLAN.md)
+
+## License
+
+Copyright 2026 AuthSec AI. Licensed under the [Apache License 2.0](LICENSE).
+
+The two kernel programs, `internal/sensor/bpf/sensor.c` and
+`internal/execguard/bpf/execguard.c`, and the `.o` files built from them are
+licensed under GPL-2.0-only or BSD-2-Clause, at your choice, as their headers
+say. Linux requires a GPL-compatible license for programs like these.
