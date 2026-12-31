@@ -405,7 +405,7 @@ mcp_servers:                 # MCP servers it may load, by name
 - In `programs`, `*` matches within one folder and `**` at any depth.
 - Unknown keys are errors, so a typo cannot weaken a policy silently. A file
   with errors is not applied, and its agent does not fall back to the `"*"`
-  policy.
+  policy: the last usable version goes on, also after a restart of the service.
 
 ## Enforcement
 
@@ -438,8 +438,13 @@ sudo open-agent-runtime release codex
 ```
 
 A quarantined agent is frozen and has no network. Quarantines survive a restart
-of the service. `release` lifts only the quarantine: the agent's policy stays
+of the service; one by pid ends with its process. `release` lifts only the quarantine: the agent's policy stays
 in force.
+
+A restart also keeps what an exited agent left running under its rules, for as
+long as it runs: frozen until released if it was quarantined, and held to the
+policy while that still enforces (after `run --enforce`: while there is a
+policy). A quarantine by name reaches it too, and `enforce status` lists it.
 
 ### Claude Code
 
@@ -680,7 +685,7 @@ program as an enrolled AuthSec host collector. See
 | `/etc/authsec/connect.json` | console connection, mode 0600 |
 | `/etc/claude-code/managed-settings.d/50-authsec.json` | the Claude Code hook |
 | `/var/lib/authsec/events.jsonl` | event log, mode 0600 |
-| `/var/lib/authsec/state.json` | quarantines and other state that survives restarts |
+| `/var/lib/authsec/state.json` | quarantines, `run --enforce` registrations and other state that survives restarts |
 | `/var/lib/authsec/console-policies/` | policies from the console |
 | `/run/authsec/control.sock` | how the commands talk to the service |
 
