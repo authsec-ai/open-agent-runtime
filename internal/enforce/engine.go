@@ -456,6 +456,27 @@ func (e *Engine) Force(pid int, agentID string) error {
 	return nil
 }
 
+// Owner is the agent whose group a process is in, whether or not the group
+// blocks anything now, else the agent of what holds it. It finds a process
+// that no longer has its agent among its parents. A group an earlier daemon
+// left is named by the group until its agent is found again.
+func (e *Engine) Owner(pid int) (events.Agent, bool) {
+	if e.cfg.GroupOf != nil {
+		if in := e.cfg.GroupOf(pid); in != "" {
+			for _, g := range append(e.groupList(), e.retired...) {
+				if g.name == in && g.agent.ID != "" {
+					return g.agent, true
+				}
+			}
+			return events.Agent{ID: in}, true
+		}
+	}
+	if g := e.holder(pid, 0); g != nil {
+		return g.agent, true
+	}
+	return events.Agent{}, false
+}
+
 // Held reports whether a process is under rules that block, and which: the
 // policy's id, and whether it is quarantined.
 func (e *Engine) Held(pid int) (policyID string, quarantined, held bool) {

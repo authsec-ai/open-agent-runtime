@@ -750,7 +750,10 @@ model API hosts and the policy's hosts in DNS.
   `not verified`, and never as blocked, unless it comes from inside the agent it
   names or from the process running that agent's sandbox. An agent can still
   misreport its own Claude Code decisions, and a user can start a process of
-  their own, outside any agent, that announces a sandbox.
+  their own, outside any agent, that announces a sandbox. A process an agent
+  has detached from itself is still known by the agent's group; where there is
+  no group (a policy that only observes, or an agent running inside an editor's
+  group) it may not be told apart from the user's own.
 
 More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.md).
 

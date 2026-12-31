@@ -516,6 +516,11 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 			if a := m.Within(peer.Lineage); a != nil {
 				return control.Fail("sandbox: not taken from inside an agent (%s)", a.ID)
 			}
+			// A detached process has no agent among its parents, but is still in
+			// its agent's group. An editor's group also has the user's terminals.
+			if a, ok := eng.Owner(peer.PID); ok && !isEditor(a.Name) {
+				return control.Fail("sandbox: not taken from inside an agent (%s)", a.ID)
+			}
 			if len(peer.Lineage) >= proc.MaxLineage {
 				return control.Fail("sandbox: too many parent processes to tell who is asking")
 			}
