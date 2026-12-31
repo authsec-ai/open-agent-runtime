@@ -560,7 +560,9 @@ everything the agent starts. A file is judged by where it is on disk, so links,
 renames and mounts made by the agent do not help it. The folders on the way to
 a denied path cannot be renamed or removed by the agent (with a denied
 `{project}/config/key`, that is `config`, the project and the folders above it),
-whether or not the denied file exists yet; other folders are not affected.
+whether or not the denied file exists yet; other folders are not affected. When
+the path goes through a link, this holds for the folders the link leads to, not
+for the link: the agent can replace it, and the file it led to stays denied.
 
 What a denied path led to while an agent under that policy was running stays
 denied while it exists, also when it is moved away from the listed path, or when

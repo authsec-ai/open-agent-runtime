@@ -569,7 +569,11 @@ func (e *Engine) dropKept() {
 	if len(e.files.kept) == 0 {
 		return
 	}
-	policies := e.allPolicies()
+	// What applies now: a broken policy's last usable one, not a removed one.
+	var policies []*policy.Policy
+	for id := range e.lastGood {
+		policies = append(policies, e.Policy(id))
+	}
 	denied := map[naming]map[string]bool{}
 	wanted := func(k *keptFile) bool {
 		for n := range k.named {

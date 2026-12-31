@@ -14,6 +14,7 @@ import (
 
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/fileguard"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // identOf is what the guard would say of a file: the same wherever it moves.
@@ -334,12 +335,24 @@ func TestDeniedLetGoWithTheRule(t *testing.T) {
 	if n := len(env.e.files.kept); n != 1 {
 		t.Fatalf("%d held, want 1: another policy denies it", n)
 	}
-	// (Removing a policy's file is not enough: the last usable one stays.)
 	env.e.SetPolicies(setOf(t, filesDoc("enforce", "observe", "  deny: ['{project}/.env']\n"),
 		strings.Replace(other, "  mode: enforce", "  mode: observe", 1)))
 	env.sync(t)
 	if n := len(env.e.files.kept); n != 0 {
 		t.Fatalf("%d held by a policy that only observes", n)
+	}
+	// A broken policy's last usable one still counts; a removed one's does not.
+	env.run(t, filesDoc("enforce", "enforce", "  deny: ['{project}/.env']\n"))
+	env.e.AgentStopped(200)
+	env.e.SetPolicies(setOf(t, "agent: {id: codex}\nmode: nonsense\n"))
+	env.sync(t)
+	if n := len(env.e.files.kept); n != 1 {
+		t.Fatalf("%d held while the policy's file is broken, want 1", n)
+	}
+	env.e.SetPolicies(policy.NewSet(nil))
+	env.sync(t)
+	if n := len(env.e.files.kept); n != 0 {
+		t.Fatalf("%d held after the policy was removed", n)
 	}
 }
 
