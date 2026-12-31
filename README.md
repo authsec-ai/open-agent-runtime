@@ -487,7 +487,7 @@ the command exits non-zero. `uninstall` does not touch a file without the hook.
 On macOS, Gemini CLI's and Cursor's files are under `/Library/Application Support`.
 
 - A call the hook cannot read, or cannot decide in 15 seconds, is blocked. So is
-  every call if the program is missing or the policy has errors.
+  every call if the program is missing, or the policy has errors or cannot be read.
 - Gemini CLI run without a terminal (`-p`) waits for an answer that cannot come
   when a rule says `ask`: use `deny` for agents that run unattended.
 - For Codex, users' own hooks are switched off, because one could change a call

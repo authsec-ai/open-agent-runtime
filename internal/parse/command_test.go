@@ -31,6 +31,9 @@ func TestCommandLogins(t *testing.T) {
 		`mysql -pHUNTER2`, `mysql -u root -p'a HUNTER2' db`, `mysqldump -p"HUNTER2" db`,
 		`curl -u user:HUNTER2 https://x`, `curl -sSu user:HUNTER2 https://x`, `curl -uuser:HUNTER2 x`, `curl -u "user:a HUNTER2" x`, `curl -U user:HUNTER2 x`,
 		`redis-cli -h h -a HUNTER2 ping`, `mongosh -u x -p HUNTER2`, `openssl enc -pass pass:HUNTER2`,
+		"mysql -h db \\\n  -u root \\\n  -pHUNTER2 app", "redis-cli -h h \\\n -a \\\n HUNTER2", "mongosh h \\\n -u x -p \\\n HUNTER2", "docker login -u x -p \\\n HUNTER2",
+		"curl https://x \\\n  -su user:HUNTER2", `mysql -u root -pab\&HUNTER2 db`, `mysql -p"a\"HUNTER2" db`, `mysql -pa\ HUNTER2 db`,
+		`docker exec db mongo -u root -p HUNTER2 admin`, `mongo app -pHUNTER2 --username root`, `mongo -uroot -pHUNTER2 app`, `mongodump -p HUNTER2`,
 	} {
 		if got := Command(c); strings.Contains(got, "HUNTER2") {
 			t.Errorf("%s -> %s", c, got)
@@ -40,7 +43,8 @@ func TestCommandLogins(t *testing.T) {
 		"mkdir -p dir", "ssh -p 22 host", "scp -P 22 a h:b", "cp -p a b", "docker run -p 80:80 nginx", "docker run -d --name login -p 80:80 nginx",
 		"docker compose -p proj up", "podman run -p 8080:80 login", "docker login registry.example.com && mkdir -p dir", "docker login r\nmkdir -p dir",
 		"mysql -u root -p db", "mysql -h h -P 3306 db", "mysql db\nmkdir -pv dir", "curl -sS -u user https://host:8080/p", "curl -o a:b https://x",
-		"redis-cli -h h get a", "az group list", "helm upgrade -i x y -f v.yaml",
+		"redis-cli -h h get a", "kubectl exec mongo -- mkdir -p /data/db", "ssh mongo mkdir -p /data",
+		"docker run -d --name mongo --restart always -p 27017:27017 mongo", "mysql db \\\n -e x\nmkdir -pv dir", "az group list", "helm upgrade -i x y -f v.yaml",
 	} {
 		if got := Command(c); got != strings.Join(strings.Fields(c), " ") {
 			t.Errorf("%s -> %s", c, got)

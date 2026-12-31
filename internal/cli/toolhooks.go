@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -191,7 +192,9 @@ func toolHookPaths(bin, dir string) (string, string, []string, error) {
 	if abs != SystemPolicyDir {
 		notes = append(notes, fmt.Sprintf("the hook reads %s; for a tamper-proof setup put policies in %s (root-owned)", abs, SystemPolicyDir))
 	}
-	if _, err := policy.LoadDir(abs); err != nil {
+	if _, err := policy.LoadDir(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", "", nil, fmt.Errorf("the policies in %s cannot be read: %w", abs, err)
+	} else if err != nil {
 		notes = append(notes, fmt.Sprintf("no policy folder at %s yet: calls are logged and allowed until there is one", abs))
 	}
 	return shellQuote(bin), shellQuote(abs), notes, nil
@@ -247,7 +250,12 @@ func runToolHook(in io.Reader, out, errOut io.Writer, agent, dir string) error {
 	}
 	d := enforce.HookDecision{Decision: policy.Decision{Action: policy.Allow, Rule: "no policy"}, What: call.Tool}
 	enforced := false
-	if files, err := policy.LoadDir(dir); err == nil {
+	files, err := policy.LoadDir(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // no policy folder: nothing to enforce
+	case err != nil:
+		return refuse(unreadablePolicies(dir, err), err)
+	default:
 		set, first := policy.NewSet(files), true
 		home, _ := os.UserHomeDir()
 		for _, id := range ha.Policies {
@@ -274,6 +282,11 @@ func runToolHook(in io.Reader, out, errOut io.Writer, agent, dir string) error {
 		}
 	}
 	return nil
+}
+
+// unreadablePolicies is why a call is refused when there may be a policy.
+func unreadablePolicies(dir string, err error) string {
+	return fmt.Sprintf("the policies in %s cannot be read (%v); let every user read that folder and the ones above it, and tool calls are refused until then", dir, err)
 }
 
 // reportToolCall logs a tool call: a decision when it is not simply allowed.

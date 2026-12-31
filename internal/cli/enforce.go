@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -406,8 +407,8 @@ func newHookCmd() *cobra.Command {
 }
 
 // runClaudeHook decides one tool call. Fail closed: a broken claude-code
-// policy denies (exit 2); a missing folder or policy allows (nothing to
-// enforce yet).
+// policy, or a folder that cannot be read, denies (exit 2); a missing folder or
+// policy allows (nothing to enforce yet).
 func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	if dir == "" {
 		dir = enforcementDir()
@@ -420,6 +421,10 @@ func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	agent := &events.Agent{ID: "claude-code", Name: "Claude Code", PID: os.Getppid()}
 	none := enforce.HookDecision{Decision: policy.Decision{Action: policy.Allow, Rule: "no policy"}, What: hin.ToolName}
 	files, err := policy.LoadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(errOut, "Open Agent Runtime: %s\n", unreadablePolicies(dir, err))
+		return &ExitError{Code: 2, Err: err}
+	}
 	if err != nil { // no policy folder: nothing to enforce
 		reportToolCall(agent, "claude-hook", hin.ToolName, hin.SessionID, none, false)
 		return nil

@@ -4,8 +4,11 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -40,6 +43,43 @@ func TestSharedFilesUnderStrictUmask(t *testing.T) {
 	for path, mode := range want {
 		if st, err := os.Stat(path); err != nil || st.Mode().Perm() != mode {
 			t.Errorf("%s: %v %v, want %v", path, st.Mode().Perm(), err, mode)
+		}
+	}
+}
+
+// Policies that cannot be read are not the same as no policies.
+func TestHooksRefuseWhenPoliciesCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	base := t.TempDir()
+	dir := filepath.Join(base, "authsec", "policies")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in := `{"tool_name":"Bash","tool_input":{"command":"curl x"}}`
+	hooks := map[string]func(io.Writer) error{
+		"codex":  func(w io.Writer) error { return runToolHook(strings.NewReader(in), io.Discard, w, "codex", dir) },
+		"claude": func(w io.Writer) error { return runClaudeHook(strings.NewReader(in), io.Discard, w, dir) },
+	}
+	for _, closed := range []string{dir, filepath.Dir(dir)} {
+		if err := os.Chmod(closed, 0); err != nil {
+			t.Fatal(err)
+		}
+		for name, hook := range hooks {
+			var why bytes.Buffer
+			var ee *ExitError
+			if err := hook(&why); !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(why.String(), "cannot be read") {
+				t.Errorf("%s, %s closed: %v %q", name, filepath.Base(closed), err, why.String())
+			}
+		}
+		if err := os.Chmod(closed, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, hook := range hooks {
+		if err := hook(io.Discard); err != nil {
+			t.Errorf("%s, no policy: %v", name, err)
 		}
 	}
 }
