@@ -33,8 +33,14 @@ func Render(g *Generated) []byte {
 
 	b.WriteString("\n# Files, by path prefix. deny wins. With read_write or read_only set, other paths\n")
 	b.WriteString("# are outside the policy (system paths stay readable). {home} and {project} are\n")
-	b.WriteString("# filled in when applied. Enforced for agents started with `open-agent-runtime run --enforce`.\n")
+	b.WriteString("# filled in when applied. Agents started with `open-agent-runtime run --enforce` are\n")
+	b.WriteString("# always held to it. mode is for agents already running: observe, rehearse, enforce.\n")
 	b.WriteString("filesystem:\n")
+	if m := p.Filesystem.Mode; m != "" {
+		fmt.Fprintf(&b, "  mode: %s\n", m)
+	} else {
+		b.WriteString("  mode: observe\n")
+	}
 	empty := true
 	for _, l := range []struct {
 		key   string

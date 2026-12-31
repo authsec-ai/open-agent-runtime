@@ -117,7 +117,7 @@ func enforceStatus(w io.Writer) error {
 			case g.Quarantined:
 				state = "QUARANTINED (frozen, no network)"
 			case g.ProgramsOnly:
-				state = "monitor, programs checked"
+				state = "monitor, programs or files checked"
 			default:
 				state = enforcedState(g)
 				byConsole = byConsole || (!g.Forced && fromConsole(g.PolicyFile))
@@ -128,7 +128,7 @@ func enforceStatus(w io.Writer) error {
 	if len(e.Leftovers) > 0 {
 		fmt.Fprintf(w, "\nleft running by agents that ended: %d\n", len(e.Leftovers))
 		for _, g := range e.Leftovers {
-			state := "programs checked"
+			state := "programs or files checked"
 			switch {
 			case g.Quarantined:
 				state = "QUARANTINED (frozen, no network)"
@@ -153,6 +153,19 @@ func enforceStatus(w io.Writer) error {
 				line += ", enforce from " + p.Waits.Local().Format("Jan 2 15:04") + " if no refusal until then"
 			}
 			fmt.Fprintln(w, line)
+		}
+	}
+	if len(e.Files) > 0 {
+		fmt.Fprintf(w, "\nfiles (checked at every open and change):\n")
+		for _, f := range e.Files {
+			line := fmt.Sprintf("  %-24s %-9s %d running instance(s)", f.Policy, strings.ToUpper(f.Mode), f.Instance)
+			if !f.Waits.IsZero() {
+				line += ", enforce from " + f.Waits.Local().Format("Jan 2 15:04") + " if nothing else is needed until then"
+			}
+			fmt.Fprintln(w, line)
+			for _, x := range f.LeftOut {
+				fmt.Fprintln(w, "    left out: "+x)
+			}
 		}
 	}
 	return nil

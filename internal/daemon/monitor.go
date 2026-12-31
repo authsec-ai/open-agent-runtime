@@ -53,6 +53,9 @@ type Enforcer interface {
 	DNS(name string, ips []net.IP, ttl time.Duration)
 	Enforcing(top int, agentID string) (bool, *policy.Policy)
 	HostOf(ip string) string
+	// FilesChecked: the kernel checks this instance's files, and the engine
+	// logs what it refuses.
+	FilesChecked(top int) bool
 }
 
 const decisionWindow = 10 * time.Minute
@@ -514,12 +517,11 @@ func (m *Monitor) decideNetwork(root, pid int, d events.Dst) {
 		Agent: a, PID: pid, Dst: &dst, Enforced: enforced, Source: "daemon"})
 }
 
-// decideFile logs a file access the agent's policy does not allow. A
-// running agent cannot be confined after it started; `open-agent-runtime run
-// --enforce` confines files.
+// decideFile logs a file access the agent's policy does not allow, when the
+// kernel does not check it (see filesystem.mode).
 func (m *Monitor) decideFile(root, pid int, path, access string) {
 	a := m.agents[root]
-	if a == nil || m.deps.Enforcer == nil {
+	if a == nil || m.deps.Enforcer == nil || m.deps.Enforcer.FilesChecked(root) {
 		return
 	}
 	_, pol := m.deps.Enforcer.Enforcing(root, a.ID)
@@ -539,7 +541,7 @@ func (m *Monitor) decideFile(root, pid int, path, access string) {
 	}
 	m.out(events.Record{Time: m.deps.Now(), Type: events.Decision, Kind: "file", Action: dec.Action, Rule: dec.Rule,
 		Agent: a, PID: pid, Path: path, Access: access, Source: "daemon",
-		Note: "logged: a running agent's files are confined only by 'open-agent-runtime run --enforce'"})
+		Note: "logged: this agent's files are not checked by the kernel (filesystem.mode, or 'open-agent-runtime run --enforce')"})
 }
 
 func (m *Monitor) network(root, pid int, ip net.IP, port int) {

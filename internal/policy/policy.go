@@ -90,6 +90,7 @@ type Rule struct {
 // the policy is applied. Deny wins; when ReadWrite or ReadOnly is set, other
 // paths are outside the policy (system paths are always readable).
 type Filesystem struct {
+	Mode      string   `yaml:"mode,omitempty"` // of a running agent: see files.go
 	ReadWrite []string `yaml:"read_write,omitempty"`
 	ReadOnly  []string `yaml:"read_only,omitempty"`
 	Deny      []string `yaml:"deny,omitempty"`

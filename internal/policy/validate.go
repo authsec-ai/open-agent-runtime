@@ -203,6 +203,7 @@ func (p *Policy) validate(l *lines) []Issue {
 			}
 		}
 	}
+	p.validateFilesMode(add)
 	for i, d := range p.Filesystem.Deny {
 		for j, rw := range p.Filesystem.ReadWrite {
 			if under(rw, d) {
@@ -309,7 +310,7 @@ func (p *Policy) Expand(home, project string) *Policy {
 		}
 		return out
 	}
-	cp.Filesystem = Filesystem{ReadWrite: exp(p.Filesystem.ReadWrite), ReadOnly: exp(p.Filesystem.ReadOnly), Deny: exp(p.Filesystem.Deny)}
+	cp.Filesystem = Filesystem{Mode: p.Filesystem.Mode, ReadWrite: exp(p.Filesystem.ReadWrite), ReadOnly: exp(p.Filesystem.ReadOnly), Deny: exp(p.Filesystem.Deny)}
 	cp.Programs = Programs{Mode: p.Programs.Mode, Allow: exp(p.Programs.Allow)}
 	return &cp
 }

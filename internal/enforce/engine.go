@@ -64,7 +64,8 @@ type Engine struct {
 	failDelay  time.Duration
 	LastError  string
 
-	prog *progState
+	prog  *progState
+	files *fileState
 
 	saved []byte // the state file as last written
 	// parked: groups of the state file, written back as they are while this
@@ -84,7 +85,7 @@ type group struct {
 	start       uint64
 	name        string
 	active      bool // in nftables (enforced or quarantined)
-	exec        bool // programs checked (rehearsed or enforced)
+	exec        bool // programs or files checked (rehearsed or enforced)
 	quarantined bool
 	forced      bool // run --enforce: held whatever its policy's mode
 	// restored: an earlier daemon left it and no instance has taken it over
@@ -118,7 +119,11 @@ type EngineConfig struct {
 	// programs are not checked). CgroupID gives a group's cgroup id.
 	ExecGuard ExecGuard
 	CgroupID  func(name string) (uint64, error)
-	// MinRehearsal is how long a programs list must rehearse, unchanged and
+	// FileGuard checks the files agents in a group use (nil: a running
+	// agent's files are only logged). FileContext describes an instance.
+	FileGuard   FileGuard
+	FileContext func(top int) FileContext
+	// MinRehearsal is how long a programs or files list must rehearse, unchanged and
 	// without a refusal, before enforce arms it.
 	MinRehearsal time.Duration
 	// Home is an agent user's home folder, for {home} in programs.
@@ -137,7 +142,7 @@ func NewEngine(c EngineConfig) *Engine {
 	}
 	e := &Engine{cfg: c, lastGood: map[string]*policy.Policy{}, lastGoodPath: map[string]string{}, known: map[int]instance{}, groups: map[int]*group{},
 		forced: map[int]instance{}, stays: map[int]*group{}, qAgents: map[string]bool{}, qPIDs: map[int]bool{}, dns: map[string]map[string]time.Time{},
-		tableEmpty: true, prog: newProgState()}
+		tableEmpty: true, prog: newProgState(), files: newFileState()}
 	was := e.loadState()
 	if !e.Active() {
 		e.parked = was
@@ -700,7 +705,7 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 		return err
 	}
 	wantNet := q || forced || (h != nil && h.active) || (p != nil && p.Mode == policy.Enforce)
-	wantExec := e.programsOn() && wantsPrograms(p)
+	wantExec := e.programsOn() && wantsPrograms(p) || e.filesOn() && wantsFiles(p)
 	if !wantNet && !wantExec {
 		if g != nil && (g.active || g.exec || g.quarantined) {
 			g.active, g.exec, g.quarantined, g.restored = false, false, false, false
@@ -931,8 +936,11 @@ func (e *Engine) Tick() {
 	}
 	if e.programsOn() {
 		e.checkReplaced()
+	}
+	if e.programsOn() || e.filesOn() {
 		e.prog.dirty = true // arming depends on the time
 	}
+	e.forgetContexts()
 	for name, m := range e.dns {
 		for ip, exp := range m {
 			if now.After(exp) {
@@ -1042,6 +1050,10 @@ func (e *Engine) Flush() error {
 	if e.dirty {
 		e.prog.dirty = true
 	}
+	if e.prog.dirty {
+		e.prog.dirty = e.programsOn() // syncPrograms is next
+		e.syncFiles()
+	}
 	e.syncPrograms()
 	if !e.dirty {
 		return nil
@@ -1117,6 +1129,7 @@ type Status struct {
 	Leftovers   []GroupStatus   `json:"leftovers,omitempty"`
 	Quarantined []string        `json:"quarantined_agents"`
 	Programs    []ProgramStatus `json:"programs,omitempty"`
+	Files       []FileStatus    `json:"files,omitempty"`
 	LastError   string          `json:"last_error,omitempty"`
 }
 
@@ -1134,7 +1147,7 @@ type GroupStatus struct {
 	// out (Allowed is then not a limit).
 	DefaultAllow bool `json:"default_allow,omitempty"`
 	Denied       int  `json:"denied_addresses,omitempty"`
-	// ProgramsOnly: only its programs are checked (its network is not
+	// ProgramsOnly: only its programs or files are checked (its network is not
 	// enforced).
 	ProgramsOnly bool `json:"programs_only,omitempty"`
 }
@@ -1189,6 +1202,7 @@ func (e *Engine) Status() Status {
 	}
 	sort.Slice(s.Leftovers, func(i, j int) bool { return s.Leftovers[i].Group < s.Leftovers[j].Group })
 	s.Programs = e.programStatus()
+	s.Files = e.fileStatus()
 	sort.Slice(s.Enforced, func(i, j int) bool { return s.Enforced[i].Group < s.Enforced[j].Group })
 	for id := range e.qAgents {
 		s.Quarantined = append(s.Quarantined, id)
@@ -1206,6 +1220,8 @@ type state struct {
 	Boot            string     `json:"boot,omitempty"`
 	QuarantinedPIDs []savedPID `json:"quarantined_pids,omitempty"`
 	Forced          []savedPID `json:"forced,omitempty"` // run --enforce; Agent is the policy
+	// Files: what agents' file rules were made for when they were first seen.
+	Files []savedContext `json:"files,omitempty"`
 	// Groups is what each agent group is under, by its name.
 	Groups []savedGroup `json:"groups,omitempty"`
 }
@@ -1332,6 +1348,13 @@ func (e *Engine) loadState() []savedGroup {
 				e.forced[f.PID] = inst
 			}
 		}
+		for _, c := range s.Files {
+			// Also of an agent that ended and left something running in its group.
+			left := slices.ContainsFunc(s.Groups, func(g savedGroup) bool { return g.Top == c.PID && g.Start == c.Start })
+			if c.Start != 0 && (left || e.startOf(c.PID) == c.Start) {
+				e.files.contexts[c.PID] = c
+			}
+		}
 		return s.Groups
 	}
 	return nil
@@ -1356,6 +1379,10 @@ func (e *Engine) saveState() {
 		}
 	}
 	s.Boot, s.QuarantinedPIDs, s.Forced = bootID(), savedPIDs(quarantined), savedPIDs(e.forced)
+	for _, c := range e.files.contexts {
+		s.Files = append(s.Files, c)
+	}
+	sort.Slice(s.Files, func(i, j int) bool { return s.Files[i].PID < s.Files[j].PID })
 	s.Groups, s.Policies = e.savedGroups(), e.keptPolicies
 	b, _ := json.MarshalIndent(s, "", "  ")
 	if bytes.Equal(b, e.saved) {

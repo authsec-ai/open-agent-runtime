@@ -376,6 +376,7 @@ network:                     # where it may connect
     - { host: gist.github.com }
 
 filesystem:                  # path prefixes
+  mode: observe              # for agents already running: observe | rehearse | enforce
   read_write: ["{project}"]
   read_only: [/etc, "{home}/.gitconfig"]
   deny: ["{home}/.ssh", "{home}/.aws"]
@@ -416,7 +417,7 @@ A policy with `mode: enforce` is applied as follows:
 | Network | only the policy's hosts and ports | the same with the service; without it, only the policy's TCP ports |
 | Commands | a denied program is killed as soon as it starts | the same, with the service |
 | Programs | an unlisted binary is refused before it runs | the same, with the service |
-| Files | logged only | only the policy's paths |
+| Files | only the policy's paths, once [`filesystem.mode`](#files-of-a-running-agent) is armed; until then logged | only the policy's paths |
 | MCP servers | Claude Code only, through its hook | Claude Code only, through its hook |
 | `ask` rules | Claude Code asks you; for other agents they are logged | the same |
 
@@ -541,6 +542,58 @@ steps:
 
 An allowed interpreter can still run any script (`sh x.sh`, `python -c`), and a
 listed file that the agent can write keeps its permission when it is rewritten.
+
+### Files of a running agent
+
+`filesystem.mode` makes the kernel check the files of an agent that is already
+running. It is off (`observe`) unless you set it, and is armed in the same steps
+as `programs`:
+
+```yaml
+filesystem:
+  mode: rehearse        # then enforce
+  read_write: ["{project}"]
+  deny: ["{home}/.ssh"]
+```
+
+1. `rehearse`: log what would be refused. Add the paths the agent needs.
+2. `enforce`: refuse it. The daemon starts refusing after 24 hours in which the
+   agent needed nothing outside the lists. `enforce status` shows when that is.
+
+It covers opening, making, deleting, renaming, linking and changing files, and
+everything the agent starts. A file is judged by where it is on disk, so links,
+renames and mounts made by the agent do not help it. The folders on the way to
+a denied path cannot be renamed or removed by the agent (with a denied
+`{project}/config/key`, that is `config`, the project and the folders above it),
+whether or not the denied file exists yet; other folders are not affected. When
+the path goes through a link, this holds for the folders the link leads to, not
+for the link: the agent can replace it, and the file it led to stays denied.
+
+What a denied path led to while an agent under that policy was running stays
+denied while it exists, also when it is moved away from the listed path, or when
+the path was a link that is gone. The service keeps it open for this, so a
+filesystem holding it cannot be unmounted until the policy no longer denies the
+path or the service stops (`umount -l` still works).
+
+- It needs the BPF LSM, as `programs` does, and Linux 5.17 or later.
+- `{project}` is the git project, or else the folder, the agent was in when the
+  service first saw it. It is empty if that is the home folder.
+- With only `deny` paths, everything else stays allowed.
+- A path that goes through a link the agent could have made is left out, and
+  `enforce status` says so. List the folder the link leads to instead.
+
+It does not cover:
+
+- a denied file that was moved away from its path before an agent under the
+  policy ran, or before the service last started;
+- a filesystem mounted inside a denied folder, once someone other than the agent
+  moves that folder;
+- files the agent already had open, and connecting to UNIX sockets such as
+  Docker's (start the agent with `run --enforce` for those);
+- a denied path whose parent folder does not exist yet, for the few seconds
+  until the service sees the new folder; until then such a folder can also be
+  renamed;
+- agents in containers, which see other paths. The log says so.
 
 ## Threat detections
 
@@ -734,8 +787,8 @@ model API hosts and the policy's hosts in DNS.
 
 **What enforcement does not cover:**
 
-- Files of an agent that is already running are logged, not blocked. Use
-  `run --enforce` or, for Claude Code, the hook.
+- Files of an agent that is already running are only logged unless
+  [`filesystem.mode`](#files-of-a-running-agent) is armed.
 - Work handed to a process outside the agent's tree is not enforced:
   `docker run`, `systemd-run --user`, an existing tmux server, cron. Generated
   policies ask before these commands.
