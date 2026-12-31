@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,9 @@ import (
 )
 
 // --- Codex, Gemini CLI, GitHub Copilot, Cursor ---
+
+// hookFiles are the files of an agent; tests point it at files of their own.
+var hookFiles = enforce.HookFiles
 
 func newEnforceToolsCmd() *cobra.Command {
 	var dir, bin string
@@ -55,21 +59,29 @@ Agents: ` + strings.Join(names, ", ") + ` (for Claude Code: 'enforce claude')`,
 		}
 		return out, nil
 	}
+	// One agent's bad file does not stop the others: every error is returned
+	// at the end. The rest of that agent's files are left, as they go together.
 	each := func(args []string, f func(enforce.HookAgent, enforce.HookFile) error) error {
 		agents, err := pick(args)
 		if err != nil {
 			return err
 		}
+		var errs []error
 		for _, a := range agents {
-			files := enforce.HookFiles(a.ID, runtime.GOOS)
+			files := hookFiles(a.ID, runtime.GOOS)
 			if len(files) == 0 {
 				return usageErr("'enforce tools' supports Linux and macOS, not %s", runtime.GOOS)
 			}
 			for _, file := range files {
 				if err := f(a, file); err != nil {
-					return err
+					errs = append(errs, err)
+					break
 				}
 			}
+		}
+		if len(errs) > 0 {
+			// Wrapped once more: Execute prints the outermost ExitError only.
+			return ioErr(errors.Join(errs...))
 		}
 		return nil
 	}
@@ -95,11 +107,11 @@ Agents: ` + strings.Join(names, ", ") + ` (for Claude Code: 'enforce claude')`,
 				}
 				return nil
 			})
-			if err != nil {
-				return err
-			}
 			for _, n := range append(notes, byHand...) {
 				fmt.Fprintf(out, "note: %s\n", n)
+			}
+			if err != nil {
+				return err
 			}
 			fmt.Fprintln(out, "It applies to sessions started from now on.")
 			return nil
@@ -180,7 +192,9 @@ func toolHookPaths(bin, dir string) (string, string, []string, error) {
 	if abs != SystemPolicyDir {
 		notes = append(notes, fmt.Sprintf("the hook reads %s; for a tamper-proof setup put policies in %s (root-owned)", abs, SystemPolicyDir))
 	}
-	if _, err := policy.LoadDir(abs); err != nil {
+	if _, err := policy.LoadDir(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", "", nil, fmt.Errorf("the policies in %s cannot be read: %w", abs, err)
+	} else if err != nil {
 		notes = append(notes, fmt.Sprintf("no policy folder at %s yet: calls are logged and allowed until there is one", abs))
 	}
 	return shellQuote(bin), shellQuote(abs), notes, nil
@@ -236,7 +250,12 @@ func runToolHook(in io.Reader, out, errOut io.Writer, agent, dir string) error {
 	}
 	d := enforce.HookDecision{Decision: policy.Decision{Action: policy.Allow, Rule: "no policy"}, What: call.Tool}
 	enforced := false
-	if files, err := policy.LoadDir(dir); err == nil {
+	files, err := policy.LoadDir(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // no policy folder: nothing to enforce
+	case err != nil:
+		return refuse(unreadablePolicies(dir, err), err)
+	default:
 		set, first := policy.NewSet(files), true
 		home, _ := os.UserHomeDir()
 		for _, id := range ha.Policies {
@@ -263,6 +282,11 @@ func runToolHook(in io.Reader, out, errOut io.Writer, agent, dir string) error {
 		}
 	}
 	return nil
+}
+
+// unreadablePolicies is why a call is refused when there may be a policy.
+func unreadablePolicies(dir string, err error) string {
+	return fmt.Sprintf("the policies in %s cannot be read (%v); let every user read that folder and the ones above it, and tool calls are refused until then", dir, err)
 }
 
 // reportToolCall logs a tool call: a decision when it is not simply allowed.

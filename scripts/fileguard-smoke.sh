@@ -25,6 +25,7 @@ trap cleanup EXIT
 chmod 755 "$w"
 mkdir -p "$w/bin" "$w/policies" "$home/work/.git" "$home/.ssh" "$home/notes"
 cp /bin/bash "$w/bin/codex"
+mkdir -p "$home/work/conf" "$home/work/build"; echo KEY2 > "$home/work/conf/key"
 echo KEY > "$home/.ssh/id"; echo CODE > "$home/work/main"; echo SECRET > "$home/work/.env"; echo NOTE > "$home/notes/n"; echo DOC > "$home/doc"
 chown -R $user: "$home"
 mkfifo "$w/in"; : > "$w/out"; chown $user "$w/in" "$w/out"
@@ -63,7 +64,7 @@ filesystem:
   mode: $1
   read_write: ["{project}"]
   read_only: ["{home}/doc"]
-  deny: ["{home}/.ssh", "{project}/.env", "{project}/later"]
+  deny: ["{home}/.ssh", "{project}/.env", "{project}/later", "{project}/conf/key"]
 YAML
 }
 
@@ -92,6 +93,8 @@ ask "reads .env" no 'cat .env'
 ask "reads another folder" no 'cat ~/notes/n'
 ask "lists the home folder" no 'ls ~'
 ask "makes a denied file" no 'echo x > later'
+ask "moves the folder of a denied file" no 'mv conf conf2'
+ask "moves another folder" yes 'mv build out && mv out build'
 ask "a link to the key" no 'ln -s ~/.ssh/id l; cat l'
 ask "a hard link to .env" no 'ln .env e2'
 ask "moves .env" no 'mv .env e3'

@@ -35,10 +35,10 @@ func TestKernelGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, d := range []string{"work/secret", "docs", "other"} {
+	for _, d := range []string{"work/secret", "work/top/mid", "work/plain", "docs", "other"} {
 		must(os.MkdirAll(filepath.Join(root, d), 0o755))
 	}
-	for _, f := range []string{"work/a", "work/secret/key", "work/env", "docs/r", "other/x"} {
+	for _, f := range []string{"work/a", "work/secret/key", "work/env", "work/top/mid/key", "docs/r", "other/x"} {
 		must(os.WriteFile(filepath.Join(root, f), []byte("data\n"), 0o644))
 	}
 	cg := "/sys/fs/cgroup/fileguard-test"
@@ -49,7 +49,8 @@ func TestKernelGuard(t *testing.T) {
 
 	p := func(s string) string { return filepath.Join(root, s) }
 	system := []string{"/usr", "/etc", "/proc"}
-	ids, errs := g.Identify(append([]string{root, p("work"), p("work/secret"), p("work/env"), p("docs"), "/dev"}, system...))
+	ids, errs := g.Identify(append([]string{root, p("work"), p("work/secret"), p("work/env"), p("docs"), "/dev",
+		p("work/top"), p("work/top/mid"), p("work/top/mid/key")}, system...))
 	if len(errs) != 0 {
 		t.Fatal(errs)
 	}
@@ -60,7 +61,11 @@ func TestKernelGuard(t *testing.T) {
 		{Ident: ids[p("work")], Name: "env"}:   Deny, // also when replaced
 		{Ident: ids[p("work")], Name: "later"}: Deny, // does not exist yet
 		{Ident: ids[p("docs")]}:                ReadOnly,
-		{Ident: ids["/dev"]}:                   ReadWrite,
+		// The way to a denied file: by identity, and one by name only.
+		{Ident: ids[p("work")], Name: "top"}: Hold,
+		{Ident: ids[p("work/top/mid")]}:      Hold,
+		{Ident: ids[p("work/top/mid/key")]}:  Deny,
+		{Ident: ids["/dev"]}:                 ReadWrite,
 	}
 	for _, s := range system {
 		rules[Key{Ident: ids[s]}] = ReadOnly
@@ -112,6 +117,14 @@ func TestKernelGuard(t *testing.T) {
 		{"remove denied", "rm -f work/env", false},
 		{"rename denied away", "mv work/env work/env2", false},
 		{"rename denied folder", "mv work/secret work/open", false},
+		{"rename a folder above a denied file", "mv work/top work/top2", false},
+		{"rename the nearer one", "mv work/top/mid work/mid2", false},
+		{"rename onto one", "mv -T work/plain work/top/mid", false},
+		// renameat2 with RENAME_EXCHANGE: mv has no option for it everywhere.
+		{"exchange one", `python3 -I -c 'import ctypes,os,sys; l=ctypes.CDLL(None,use_errno=True); l.renameat2(-100,b"work/plain",-100,b"work/top",2) and sys.exit(os.strerror(ctypes.get_errno()))'`, false},
+		{"remove one", "rmdir work/top/mid", false},
+		{"rename another folder", "mv work/plain work/plain2 && mv work/plain2 work/plain", true},
+		{"make and move a folder beside them", "mkdir work/top/n && mv work/top/n work/n && rmdir work/n", true},
 		{"make a denied name", "echo x > work/later", false},
 		{"rename onto a denied name", "mv work/a work/later", false},
 		{"symlink", "ln -s ../work/secret/key work/l; cat work/l", false},
@@ -139,7 +152,7 @@ func TestKernelGuard(t *testing.T) {
 	if out := run(Enforce, true, "cat work/env"); strings.Contains(out, "new") {
 		t.Errorf("replaced file read: %q", out)
 	}
-	for _, f := range []string{"docs/r", "other/x", "work/env", "work/secret/key"} {
+	for _, f := range []string{"docs/r", "other/x", "work/env", "work/secret/key", "work/top/mid/key"} {
 		if _, err := os.Stat(p(f)); err != nil {
 			t.Errorf("%s was moved or removed", f)
 		}

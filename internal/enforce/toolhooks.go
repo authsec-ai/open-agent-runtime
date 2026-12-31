@@ -98,11 +98,22 @@ func (f HookFile) Fresh(command string) []byte {
 // Installed reports whether the file holds this program's hook.
 func (f HookFile) Installed() bool {
 	b, err := os.ReadFile(f.Path)
-	return err == nil && (bytes.Contains(b, []byte(toolHookMark)) || bytes.HasPrefix(b, []byte(requirementsMark)))
+	return err == nil && ours(b)
+}
+
+func ours(b []byte) bool {
+	return bytes.Contains(b, []byte(toolHookMark)) || bytes.HasPrefix(b, []byte(requirementsMark))
 }
 
 // Apply writes the file, or removes it when nothing is left in it.
 func (f HookFile) Apply(command string) (changed bool, err error) {
+	if command == "" {
+		// A file with nothing of ours is not parsed, rewritten or removed.
+		old, err := os.ReadFile(f.Path)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && !ours(old)) {
+			return false, nil
+		}
+	}
 	b, err := f.Content(command)
 	if err != nil {
 		return false, err
@@ -118,7 +129,7 @@ func (f HookFile) Apply(command string) (changed bool, err error) {
 	if st, err := os.Stat(f.Path); err == nil {
 		mode = st.Mode().Perm()
 	}
-	if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
+	if err := MkdirReadable(filepath.Dir(f.Path)); err != nil {
 		return false, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(f.Path), ".authsec-*")
@@ -137,6 +148,34 @@ func (f HookFile) Apply(command string) (changed bool, err error) {
 		return false, err
 	}
 	return true, os.Rename(tmp.Name(), f.Path)
+}
+
+// MkdirReadable is os.MkdirAll for folders the agents' users read: those it
+// creates are 0755 whatever the umask. Existing folders are not changed.
+func MkdirReadable(dir string) error {
+	st, err := os.Stat(dir)
+	if err == nil && st.IsDir() {
+		return nil
+	}
+	if parent := filepath.Dir(dir); errors.Is(err, fs.ErrNotExist) && parent != dir {
+		if err := MkdirReadable(parent); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		// Made by someone else meanwhile (theirs to set), or not a folder.
+		return os.MkdirAll(dir, 0o755)
+	}
+	return os.Chmod(dir, 0o755)
+}
+
+// WriteReadable is os.WriteFile for a file the agents' users read: it is
+// 0644 whatever the umask.
+func WriteReadable(path string, b []byte) error {
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o644)
 }
 
 // groupedHooks edits {"hooks": {EVENT: [{"matcher", "hooks": [HOOK]}]}}.

@@ -14,6 +14,9 @@
 // mount namespace of the agent's own does not change the answer; the daemon
 // gives a filesystem mounted below a rule's folder a rule of its own.
 //
+// The folders on the way to a denied path are marked hold: they may not be
+// renamed or removed, so the path keeps leading to what it denies.
+//
 // deny wins over read-write, which wins over read-only, wherever they are on
 // the way up (policy.DecideFile). With none, the agent's default applies.
 
@@ -37,6 +40,7 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define RULE_DENY 1
 #define RULE_RW 2
 #define RULE_RO 4
+#define RULE_HOLD 8
 
 #define FMODE_WRITE 2
 #define SB_KERNMOUNT (1 << 22)
@@ -180,6 +184,7 @@ struct walk {
 	struct rule_key key;
 	struct dentry *d;
 	__u32 flags;
+	__u32 self; // the rules of the file or folder itself
 	__u32 top; // the filesystem's root was reached
 };
 
@@ -210,12 +215,15 @@ static long step(__u32 n, struct walk *w)
 		if (r)
 			w->flags |= *r;
 	}
+	if (n == 0)
+		w->self = w->flags;
 	w->d = up;
 	return 0;
 }
 
-// refused reports whether the agent may not use the file, and why.
-static __always_inline int refused(struct agent *a, struct dentry *d, int write, __u32 *denied)
+// refused reports whether the agent may not use the file, and why. move: d is
+// renamed, replaced or removed.
+static __always_inline int refused(struct agent *a, struct dentry *d, int write, int move, __u32 *denied)
 {
 	struct walk w = {};
 
@@ -224,6 +232,8 @@ static __always_inline int refused(struct agent *a, struct dentry *d, int write,
 	bpf_loop(MAX_DEPTH, step, &w, 0);
 	*denied = 1;
 	if (w.flags & RULE_DENY)
+		return 1;
+	if (move && (w.self & RULE_HOLD))
 		return 1;
 	if (!w.top) // deeper than the walk: the rules above are unknown
 		return 1;
@@ -298,49 +308,49 @@ int BPF_file_open(unsigned long long *ctx)
 		return 0;
 	int write = !!(BPF_CORE_READ(f, f_mode) & FMODE_WRITE);
 	struct dentry *d = BPF_CORE_READ(f, f_path.dentry);
-	if (!refused(a, d, write, &denied))
+	if (!refused(a, d, write, 0, &denied))
 		return 0;
 	return report(a, cg, f, d, write, denied);
 }
 
 // change: d is made, removed, replaced or altered.
-static __always_inline int change(struct dentry *d)
+static __always_inline int change(struct dentry *d, int move)
 {
 	__u64 cg;
 	__u32 denied;
 	struct agent *a = current_agent(&cg);
 
-	if (!a || !refused(a, d, 1, &denied))
+	if (!a || !refused(a, d, 1, move, &denied))
 		return 0;
 	return report(a, cg, 0, d, 1, denied);
 }
 
-#define CHANGE(hook) \
+#define CHANGE(hook, move) \
 	SEC("lsm/" #hook) \
 	int BPF_##hook(unsigned long long *ctx) \
 	{ \
-		return change((struct dentry *)ctx[1]); \
+		return change((struct dentry *)ctx[1], move); \
 	}
 
-CHANGE(path_mknod)
-CHANGE(path_mkdir)
-CHANGE(path_symlink)
-CHANGE(path_unlink)
-CHANGE(path_rmdir)
+CHANGE(path_mknod, 0)
+CHANGE(path_mkdir, 0)
+CHANGE(path_symlink, 0)
+CHANGE(path_unlink, 0)
+CHANGE(path_rmdir, 1)
 
 // A hard link gives the file a second place, so both must be writable.
 SEC("lsm/path_link")
 int BPF_path_link(unsigned long long *ctx)
 {
-	int r = change((struct dentry *)ctx[0]);
-	return r ? r : change((struct dentry *)ctx[2]);
+	int r = change((struct dentry *)ctx[0], 0);
+	return r ? r : change((struct dentry *)ctx[2], 0);
 }
 
 SEC("lsm/path_rename")
 int BPF_path_rename(unsigned long long *ctx)
 {
-	int r = change((struct dentry *)ctx[1]);
-	return r ? r : change((struct dentry *)ctx[3]);
+	int r = change((struct dentry *)ctx[1], 1);
+	return r ? r : change((struct dentry *)ctx[3], 1);
 }
 
 #define ATTR(hook) \
@@ -348,7 +358,7 @@ int BPF_path_rename(unsigned long long *ctx)
 	int BPF_##hook(unsigned long long *ctx) \
 	{ \
 		struct path *p = (struct path *)ctx[0]; \
-		return change(BPF_CORE_READ(p, dentry)); \
+		return change(BPF_CORE_READ(p, dentry), 0); \
 	}
 
 ATTR(path_truncate)

@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/authsec-ai/open-agent-runtime/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/finding"
 	"github.com/authsec-ai/open-agent-runtime/internal/policy"
@@ -105,7 +106,16 @@ func newPolicyGenerateCmd() *cobra.Command {
 				return usageErr("--agent %s: not seen running and not installed", only)
 			}
 			_, dirErr := os.Stat(dir)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			// Outside the user's home (/etc/authsec/policies) the hooks of other
+			// users read these files, so a strict umask must not hide them.
+			home, _ := os.UserHomeDir()
+			inOwnHome := underSudo && invoker.home != "" && within(dir, invoker.home)
+			shared := !inOwnHome && (home == "" || !within(dir, home))
+			mkdir := os.MkdirAll
+			if shared {
+				mkdir = func(d string, _ os.FileMode) error { return enforce.MkdirReadable(d) }
+			}
+			if err := mkdir(dir, 0o755); err != nil {
 				return ioErr(err)
 			}
 			// Files written under sudo in the invoking user's home stay
@@ -122,7 +132,8 @@ func newPolicyGenerateCmd() *cobra.Command {
 			write := func(file string, g *policy.Generated, replaceable *policy.Policy, note string) error {
 				path := filepath.Join(dir, file)
 				verb := "wrote   "
-				if _, err := os.Stat(path); err == nil && !force {
+				_, statErr := os.Stat(path)
+				if statErr == nil && !force {
 					old := policy.Load(path)
 					if replaceable == nil || old.Policy == nil || !old.OK() || !samePolicy(old.Policy, replaceable) {
 						fmt.Fprintf(w, "  kept     %s (exists; --force to replace)\n", path)
@@ -139,6 +150,11 @@ func newPolicyGenerateCmd() *cobra.Command {
 				}
 				if err := os.WriteFile(path, data, 0o644); err != nil {
 					return err
+				}
+				if shared && errors.Is(statErr, os.ErrNotExist) {
+					if err := os.Chmod(path, 0o644); err != nil {
+						return err
+					}
 				}
 				if giveBack {
 					_ = os.Chown(path, invoker.uid, invoker.gid)

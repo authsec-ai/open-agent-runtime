@@ -139,7 +139,8 @@ func TestWebhookBatchTimer(t *testing.T) {
 	defer s.Close()
 	s.Send(sample(1)[0])
 	deadline := time.Now().Add(5 * time.Second)
-	for len(srv.requests()) == 0 && time.Now().Before(deadline) {
+	// The count goes up just after the server has the request.
+	for s.Stats().Sent == 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if len(srv.requests()) != 1 || s.Stats().Sent != 1 {

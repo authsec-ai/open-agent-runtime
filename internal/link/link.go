@@ -19,6 +19,7 @@ import (
 
 	"github.com/authsec-ai/open-agent-runtime/internal/access"
 	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 	"github.com/authsec-ai/open-agent-runtime/internal/siem"
@@ -559,7 +560,7 @@ func (l *Link) pullPolicies(ctx context.Context) {
 // does not pass `policy check` is not written (the previous one stays); it
 // returns how many were written.
 func WritePolicies(dir string, pols []ConsolePolicy, note func(string)) (int, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := enforce.MkdirReadable(dir); err != nil {
 		return 0, err
 	}
 	keep := map[string]bool{}
