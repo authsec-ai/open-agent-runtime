@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 func TestSummarize(t *testing.T) {

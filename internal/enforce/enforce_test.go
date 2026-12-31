@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // fakeCG records what the engine asked of cgroups.
@@ -334,7 +334,7 @@ mcp_servers:
 	if HookOutput(HookDecision{Decision: policy.Decision{Action: policy.Deny}}, policy.Monitor) != nil {
 		t.Error("monitor mode must print nothing")
 	}
-	s, _ := ClaudeManagedSettings(p, "/usr/local/bin/authsec-cli hook claude-pretooluse")
+	s, _ := ClaudeManagedSettings(p, "/usr/local/bin/open-agent-runtime hook claude-pretooluse")
 	b, _ := json.Marshal(s)
 	for _, want := range []string{`"onFailure":"block"`, `"matcher":"*"`, `"allowedMcpServers":[{"serverName":"github"}]`} {
 		if !strings.Contains(string(b), want) {

@@ -12,12 +12,18 @@ import (
 
 // MachineID is a stable id for this machine that cannot be turned back into
 // the OS machine id: sha256 over the OS id and salt (the workspace id once
-// logged in, so two workspaces see unrelated ids for one machine).
+// logged in, so two workspaces see unrelated ids for one machine). The prefix
+// is the program's name before v0.2.0 and must stay: with another one, every
+// connected machine would come back to the console as a new machine.
 func MachineID(salt string) string {
 	raw := osMachineID()
 	if raw == "" {
 		raw, _ = os.Hostname()
 	}
+	return machineID(raw, salt)
+}
+
+func machineID(raw, salt string) string {
 	sum := sha256.Sum256([]byte("authsec-cli\x00" + raw + "\x00" + salt))
 	return hex.EncodeToString(sum[:16])
 }

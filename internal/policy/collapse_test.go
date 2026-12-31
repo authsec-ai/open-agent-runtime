@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
 )
 
 // What an agent did once and will not do again the same way (a test server's

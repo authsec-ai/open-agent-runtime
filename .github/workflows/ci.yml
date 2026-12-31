@@ -31,7 +31,7 @@ jobs:
           else
             go test ./...
           fi
-      - run: go build ./cmd/authsec-cli
+      - run: go build ./cmd/open-agent-runtime
   lint:
     runs-on: ubuntu-latest
     steps:

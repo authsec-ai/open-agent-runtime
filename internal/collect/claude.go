@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/authsec-ai/authsec-cli/internal/catalogue"
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/fsread"
-	"github.com/authsec-ai/authsec-cli/internal/parse"
+	"github.com/authsec-ai/open-agent-runtime/internal/catalogue"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/fsread"
+	"github.com/authsec-ai/open-agent-runtime/internal/parse"
 )
 
 const claudeTool = "claude-code"

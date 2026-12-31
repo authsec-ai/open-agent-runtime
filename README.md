@@ -1,143 +1,785 @@
-# authsec-cli (AuthSec Agent Kit)
+# Open Agent Runtime
 
-Finds the AI agents on a machine, what each one may do without asking, and what
-it actually does: the programs it runs, the files it opens and where it
-connects.
+Open Agent Runtime finds the AI agents on a machine (Claude Code, Codex,
+Cursor, Copilot, Gemini CLI and others), shows what each one may do without
+asking, records what it really does, and enforces a policy on it: which hosts
+it may reach, which files it may open, which commands and programs it may run.
 
-```text
-curl -fsSL https://github.com/authsec-ai/authsec-cli/releases/latest/download/install.sh | sudo sh
-authsec-cli agents                    # AI agents running now (and installed)
-authsec-cli agents --watch 5s         # print agents as they start and stop
-authsec-cli scan                      # agent settings, MCP servers, risks (offline)
-sudo authsec-cli daemon               # follow agents, log what they do
-sudo authsec-cli daemon install       # the same as a systemd service
-sudo authsec-cli access claude-code   # files, network, services, programs (the daemon's log is root's)
-sudo authsec-cli policy generate      # one YAML policy per installed agent in ./policies, left yours
-authsec-cli policy edit claude-code   # opens vi, checks the file on save
-sudo authsec-cli policy check         # validate, and replay recent activity
-sudo authsec-cli daemon --policies ./policies   # enforce mode: enforce policies
-sudo authsec-cli quarantine codex     # freeze an agent and cut its network
-sudo authsec-cli release codex       # lift a quarantine (by agent id, not a policy)
-sudo authsec-cli enforce claude install         # Claude Code hook (managed settings)
-authsec-cli run --enforce -- claude   # re-run an agent confined by its policy
-authsec-cli detect                    # ARTEX and agents running attack tools, now
-sudo authsec-cli daemon --quarantine-threats --siem syslog+tls://siem:6514
-authsec-cli logs --since 1h --format cef        # or --siem splunk+https://...:8088
-authsec-cli cloud agents --env .env   # Bedrock, AgentCore, Azure OpenAI, AI Foundry
-authsec-cli cloud quarantine my-agent --apply   # AWS: deny-all on the agent's role
-authsec-cli catalogue                 # every config file a scan may read
-sudo authsec-cli connect --url https://api.authsec.ai --workspace <id> --token-stdin
+It is one binary, `open-agent-runtime`. It works on its own, with nothing sent
+anywhere, or connected to the [AuthSec](https://authsec.ai) console.
+
+> Until v0.2.0 this program was called `authsec-cli` (AuthSec Agent Kit).
+> See [Upgrading from authsec-cli](#upgrading-from-authsec-cli).
+
+## Contents
+
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [Platforms and requirements](#platforms-and-requirements)
+- [Install, upgrade, uninstall](#install)
+- [Find agents](#find-agents)
+- [Scan settings for risks](#scan-settings-for-risks)
+- [Record what agents do](#record-what-agents-do)
+- [Policies](#policies)
+- [Enforcement](#enforcement)
+- [Threat detections](#threat-detections)
+- [Logs and SIEM](#logs-and-siem)
+- [Agents in AWS and Azure](#agents-in-aws-and-azure)
+- [AuthSec console](#authsec-console)
+- [Reference](#reference): commands, files, variables, exit codes, JSON
+- [Security and limits](#security-and-limits)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+
+## Quick start
+
+On Linux, from nothing to an enforced policy:
+
+```sh
+# 1. Install
+curl -fsSL https://github.com/authsec-ai/open-agent-runtime/releases/latest/download/install.sh | sudo sh
+
+# 2. Look: nothing is changed, nothing is sent
+open-agent-runtime agents                    # AI agents running now, and installed
+open-agent-runtime scan                      # their settings, MCP servers and risks
+
+# 3. Record: a systemd service follows the agents
+sudo open-agent-runtime daemon install
+sudo open-agent-runtime access               # after some use: files, hosts, services, programs
+
+# 4. Write policies from what was seen, and review them
+sudo open-agent-runtime policy generate      # ./policies/<agent>.yaml, all in monitor mode
+open-agent-runtime policy edit claude-code   # opens $EDITOR, checks the file when you save
+sudo open-agent-runtime policy check         # validates, and replays recent activity
+
+# 5. Enforce: set "mode: enforce" in the file, then give it to the service
+sudo install -D -m 644 -t /etc/authsec/policies policies/claude-code.yaml
+sudo open-agent-runtime enforce reload
+sudo open-agent-runtime enforce claude install   # Claude Code: check every tool call
+sudo open-agent-runtime enforce status
 ```
 
-**Enforcement** (policies with `mode: enforce`):
+To stop an agent at once: `sudo open-agent-runtime quarantine claude-code`.
+To let it go on: `sudo open-agent-runtime release claude-code`.
 
-| What | Running agents (daemon, root) | `run --enforce` |
+## How it works
+
+```text
+        AI agents and everything they start
+   (Claude Code, Codex, Cursor, unknown agents ...)
+        │                                  ▲
+        │ programs, connections,           │ nftables, BPF LSM, cgroup freezer,
+        │ DNS answers, file opens          │ process kill, Landlock, Claude Code hook
+        ▼                                  │
+ ┌──────────────┐    ┌─────────────────────┴───────────────────┐
+ │ eBPF sensor  │───▶│ daemon (systemd service, root)          │
+ │ (or polling) │    │  recognises agents, follows their       │
+ └──────────────┘    │  process trees, decides by policy,      │
+                     │  runs detections                        │
+                     └───┬──────────────┬──────────────┬───────┘
+                         ▼              ▼              ▼
+                    event log        SIEM          AuthSec console
+                    (JSON lines)     (optional)    (optional)
+                         │
+                         ▼
+             access · logs · policy generate · policy check
+```
+
+1. **Recognise.** Running processes are matched by binary name, install path or
+   npm package. An editor counts once its AI features talk to a model API. Any
+   other process that talks to a model API is reported as an unknown agent.
+2. **Follow.** The daemon tracks the agent and every process it starts, and
+   writes what they do to a local log: programs run, outgoing connections, and
+   files opened. File opens are recorded for agent processes only.
+3. **Decide.** Each action is compared with the agent's policy, a YAML file.
+   In `monitor` mode the daemon logs what it would have blocked. In `enforce`
+   mode it blocks.
+4. **Enforce.** Each agent's process tree sits in its own cgroup. The kernel
+   applies the network rules (nftables) and the program list (BPF LSM) to that
+   cgroup, so an agent cannot opt out. Agents started with `run --enforce` also
+   get file rules (Landlock).
+5. **Report.** The log can be read locally, sent to a SIEM, or shown in the
+   AuthSec console.
+
+`agents`, `scan`, `policy` and `detect` work without the daemon. Following,
+network blocking, the program list and quarantine need it.
+
+## Platforms and requirements
+
+| | Linux (amd64, arm64) | macOS (Apple silicon) | Windows (amd64) |
+|---|---|---|---|
+| `agents`, `scan`, `policy` | yes | yes | preview, known gaps |
+| Claude Code hook | yes | yes | no |
+| Daemon | eBPF, or polling | polling, run in the foreground | no |
+| Network, program and file enforcement, quarantine | yes | no | no |
+| AuthSec console | yes | no | no |
+| `cloud` | yes | yes | yes |
+
+Macs with Intel processors are not built.
+
+What each Linux feature needs:
+
+| Feature | Needs |
+|---|---|
+| `agents`, `scan`, `policy` | nothing; root shows the agents of every user |
+| eBPF sensor | root, kernel 5.8 or later with BTF; otherwise the daemon polls every 5 seconds |
+| Network rules, quarantine | root, cgroup v2, nftables |
+| Program list | root, BTF, and `bpf` in `/sys/kernel/security/lsm` (Ubuntu 24.04 and later have it) |
+| `run --enforce` | Landlock; no root |
+| `daemon install` | systemd |
+
+The service is capped at 128 MB of memory and 20% of one CPU. Measured use is
+22 to 27 MB resident and under 2% of one core.
+
+## Install
+
+```sh
+curl -fsSL https://github.com/authsec-ai/open-agent-runtime/releases/latest/download/install.sh | sudo sh
+```
+
+The script downloads the binary for this machine from the latest release,
+checks it against the release's `SHA256SUMS`, and installs
+`/usr/local/bin/open-agent-runtime`. It also makes `authsec-cli`, the old name,
+a link to it. It starts nothing.
+
+To install somewhere else, without root:
+
+```sh
+curl -fsSL https://github.com/authsec-ai/open-agent-runtime/releases/latest/download/install.sh \
+  | OPEN_AGENT_RUNTIME_BINDIR="$HOME/.local/bin" sh
+```
+
+**By hand:** download `open-agent-runtime-<os>-<arch>` and `SHA256SUMS` from
+the [releases page](https://github.com/authsec-ai/open-agent-runtime/releases),
+run `sha256sum --ignore-missing -c SHA256SUMS`, make the file executable, and
+move it onto your `PATH`. On Windows, use `open-agent-runtime-windows-amd64.exe`.
+
+**From source** (Go 1.23 or later):
+
+```sh
+git clone https://github.com/authsec-ai/open-agent-runtime
+cd open-agent-runtime && make build     # bin/open-agent-runtime
+```
+
+**Shell completion:** `open-agent-runtime completion bash|zsh|fish|powershell`.
+
+### Run it as a service
+
+```sh
+sudo open-agent-runtime daemon install   # writes and starts open-agent-runtime.service
+open-agent-runtime daemon status
+```
+
+To change the service's options, run `daemon install` again with **all** the
+options you want, then restart it. A running service keeps its old options
+until the restart:
+
+```sh
+sudo open-agent-runtime daemon install --quarantine-threats --siem syslog+tls://siem.example.com:6514
+sudo systemctl restart open-agent-runtime
+```
+
+### Upgrade
+
+Run the install script again, then `sudo systemctl restart open-agent-runtime`.
+
+### Upgrading from authsec-cli
+
+```sh
+curl -fsSL https://github.com/authsec-ai/open-agent-runtime/releases/latest/download/install.sh | sudo sh
+sudo open-agent-runtime daemon install   # only if you ran the service
+```
+
+`daemon install` without options stops `authsec-agent-kit.service`, starts
+`open-agent-runtime.service` with the same options, and keeps the old unit as
+`/etc/authsec/authsec-agent-kit.service.old`. If the new service does not
+start, the old one is started again. Policies, logs, quarantines, the console
+connection and the machine's identity in the console stay as they are.
+
+The command `authsec-cli` keeps working through the link, so existing scripts
+and Claude Code hooks are not broken. These names changed; update whatever
+reads them:
+
+| | Before | Now |
 |---|---|---|
-| Network | nftables per agent cgroup: only the policy's hosts and ports | Landlock: only the policy's TCP ports; hosts too when the daemon runs |
-| Commands | a denied program the agent starts is stopped at once | same |
-| Programs | `programs` list: an unlisted binary is refused at exec (BPF LSM) | same, with the daemon |
-| Files | logged | Landlock: only the policy's paths |
-| Claude Code | PreToolUse hook decides every tool call; fails closed | same |
-| Quarantine | frozen, no network; new instances too, until released | — |
+| Service | `authsec-agent-kit.service` | `open-agent-runtime.service` |
+| JSON `schema` | `authsec-cli.<name>/v1` | `open-agent-runtime.<name>/v1` |
+| CEF product | `Agent Kit` | `Open Agent Runtime` |
+| Syslog app name | `authsec-agentkit` | `open-agent-runtime` |
+| Splunk sourcetype | `authsec:agentkit` | `authsec:open-agent-runtime` |
+| Version field in SIEM events | `agentkit_version` | `runtime_version` |
+| Install script variables | `AUTHSEC_CLI_BASE`, `AUTHSEC_CLI_BINDIR` (still accepted) | `OPEN_AGENT_RUNTIME_BASE`, `OPEN_AGENT_RUNTIME_BINDIR` |
+| Go module | `github.com/authsec-ai/authsec-cli` | `github.com/authsec-ai/open-agent-runtime` |
 
-Limits (details in [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.md)):
-- files of an already-running agent are only logged;
-- work handed to processes outside the agent's tree (`systemd-run --user`, `docker run`, an existing tmux) is not enforced, so generated policies ask before those commands;
-- IP rules cannot tell apart host names that share an address.
+Unchanged on purpose: the folders `/etc/authsec`, `/var/lib/authsec` and
+`/run/authsec`, the policy format `authsec.ai/v1`, and the `AUTHSEC_*`
+variables.
 
-**Programs (exec allowlist):** a policy's `programs` section lists the
-binaries the agent may start (absolute paths, `{home}`, `*` within a folder,
-`**` at any depth). The kernel checks every exec in the agent's cgroup with a
-BPF LSM program, by the file itself (device, inode, generation), so a link,
-a copy or a rename of an allowed binary gets nothing. It ships disarmed and
-is armed in steps: `observe` (log only; what `policy generate` writes, listing
-what each agent ran), `rehearse` (log what would be refused), `enforce`
-(refuse with EPERM). The daemon arms `enforce` only after the same list has
-rehearsed for `--min-rehearsal` (default 24h) without a would-be refusal;
-`authsec-cli enforce status` shows when. `policy test AGENT --program PATH`
-asks the list about one file. Needs root, the BPF LSM active (`bpf` in
-`/sys/kernel/security/lsm`; Ubuntu 24.04 and later have it) and BTF. Limits:
-an allowed interpreter runs any script given as an argument (`sh x.sh`,
-`python -c`), the dynamic loader runs any file (`policy check` warns), and a
-listed file the agent can write keeps its permission when rewritten in place.
+### Uninstall
 
-**OpenShell sandbox:** `authsec-cli run --enforce --sandbox openshell --image
-IMAGE [--provider NAME] -- AGENT` runs the agent in an NVIDIA OpenShell
-sandbox built from its policy (checked with OpenShell 0.1.9 and its Docker
-driver). OpenShell lets out only what is listed, so the sandbox gets the
-policy's allow rules plus the agent's own model API; "allow everything except"
-rules and command rules have no OpenShell equivalent and are reported. The
-agent works on an uploaded copy of the project (files your `.gitignore`
-excludes, such as `.env`, stay out); when it exits, its copy is downloaded to
-`~/.local/state/authsec/sandboxes/<sandbox>` for you to compare, and
-OpenShell's denials go to the daemon (and the console), or to your own log.
-The run uses the console's policy for the agent when the machine is
-connected (as the daemon does; `--dir` names a folder instead), and follows
-it: a changed policy replaces the running sandbox's network rules within
-about 40 seconds of being saved in the console; file rules apply when the
-agent is started again.
-Credentials come from OpenShell providers, never the command line.
-`build/openshell/agents.Dockerfile` builds an image with Codex and Claude Code.
-
-**Detections** (daemon, and `authsec-cli detect`): `artex_present` (ARTEX, an
-autonomous AI pentest agent, by its binary, `ARTEX_*` variables, ports, files
-or containers; a renamed binary is still found), `offensive_tool` (an agent
-starts nmap, sqlmap, nuclei, ffuf, hydra, ...), `connection_fanout` (an agent
-connects to many destinations in a minute). With `--quarantine-threats`, a
-high-severity detection quarantines the agent.
-
-**SIEM:** records go out as CEF over syslog (UDP, TCP, TLS), as JSON to a
-webhook, or to Splunk HEC, each with compliance tags (OWASP Top 10 for LLM and
-agentic applications). The token is read from an environment variable named
-with `--siem-token-env`.
-
-**Console:** `connect` saves the API URL, workspace and ingest token shown in
-the console under Add > Machine (`/etc/authsec/connect.json`, 0600; the token
-never goes on the command line). The daemon then registers the machine,
-reports its agents, sends decisions, detections and access summaries (at
-start, 2 minutes later, then every 10 minutes, each covering the last hour)
-to the console's logs (with the same tags), and applies the policies saved in
-the console (kept in `/var/lib/authsec/console-policies`; they win over a
-local policy for the same agent; one that fails `policy check` is not
-applied). When enforcement is turned on for the machine in the console, the
-daemon hands over its own credential and carries out quarantine and release
-from the console. `--no-connect` runs without it; `disconnect` forgets it
-and removes the console's policies. `enforce status` marks a console policy
-(`codex (console)`, `ENFORCED by codex (console policy)`); `release` lifts
-only a quarantine, never a policy, and says so when there was nothing to lift.
-
-**Agents recognised:** Claude Code, Claude Desktop, Codex, Gemini CLI, GitHub
-Copilot, Cursor, Windsurf, VS Code AI features, Aider, OpenCode, Goose,
-OpenClaw, Amp, Qwen Code, Kiro, model servers (Ollama, LM Studio), ARTEX
-(flagged as a threat), and any process that talks to an LLM API ("unknown
-agent").
-
-**Sensor:** on Linux as root, eBPF (kernel 5.8+ with BTF): process start and
-exit, outgoing TCP connections, DNS answers, and file opens of agent processes
-only. Elsewhere, or without root, it polls the process table. The service is
-capped at 128 MB and 20% CPU; measured use is about 22 MB and under 2% of one
-core.
-
-**Platforms:** Linux is the full product (sensor, daemon, enforcement,
-quarantine, console). On macOS, discovery, scanning, policies and the Claude
-Code hook work; the daemon polls the process table and does not enforce. The
-Windows binary is a preview: only parts of discovery are tested there, and
-scanning has known gaps.
-
-**Secrets:** never read or printed. Environment variables and headers are kept
-by name; command lines, URLs and arguments are scrubbed. The event log is 0600.
-
-## Develop
-
-```text
-make build      # bin/authsec-cli
-make release    # dist/: binaries, install.sh, SHA256SUMS (VERSION=v0.7.0)
-make test
-make lint
-make golden     # after an intended change to the report; review the diff
-make bpf        # rebuild internal/sensor/bpf/sensor.o (clang in Docker)
-make ebpf-test  # load the sensor as root in a privileged container and check it
-bash scripts/enforce-smoke.sh   # enforcement end to end as root (own network namespace)
+```sh
+sudo open-agent-runtime enforce claude uninstall   # if you installed the hook
+sudo open-agent-runtime daemon uninstall           # removes the service and its network rules
+sudo rm /usr/local/bin/open-agent-runtime /usr/local/bin/authsec-cli
 ```
 
-See [docs/PLAN.md](docs/PLAN.md).
+Policies in `/etc/authsec` and the log in `/var/lib/authsec` are kept. Delete
+those folders if you no longer need them.
+
+Remove the Claude Code hook **before** the binary. The hook fails closed: with
+the binary gone, Claude Code blocks every tool call.
+
+## Find agents
+
+```sh
+open-agent-runtime agents                 # running and installed
+sudo open-agent-runtime agents            # the agents of every user
+open-agent-runtime agents --watch 5s      # print agents as they start and stop
+open-agent-runtime agents --json
+```
+
+```text
+Running AI agents on devbox: 1
+
+  Goose  [known]  pid 10327  user dev
+      started by:  terminal (bash)
+      binary:      /usr/bin/bash
+      why:         binary goose
+      processes:   1 more started by it
+
+Installed, not running:
+  Claude Code          ~/.claude
+  Codex                ~/.codex
+```
+
+| Label | Meaning |
+|---|---|
+| `known` | matched a signature: binary name, install path or npm package |
+| `likely` | not a known agent, but it talks to a model API |
+| `possible` | an interpreter that holds a model API key, with no model traffic seen; shown with `--all` |
+
+**Recognised by name:** Claude Code, Claude Desktop, Codex, Gemini CLI, GitHub
+Copilot, Cursor, Windsurf, VS Code and Zed AI features, Aider, OpenCode, Goose,
+OpenClaw, Amp, Qwen Code, Kiro, the model servers Ollama and LM Studio, and
+ARTEX (reported as a threat). Web browsers are left out.
+
+The model API hosts are looked up in DNS so that connections to them can be
+recognised. `--no-dns` skips that.
+
+## Scan settings for risks
+
+```sh
+open-agent-runtime scan                             # home directory and the projects agents list
+open-agent-runtime scan --project ~/work/shop       # also this project
+open-agent-runtime scan --only mcp,policies
+open-agent-runtime scan --json > report.json        # with the reason behind each signal
+```
+
+```text
+Claude Code  (1 policy · 1 extension · 2 MCP servers)
+  KIND       NAME                    SCOPE    WHERE                    SIGNALS
+  policy     permissions             user     ~/.claude/settings.json  auto_approve_shell, broad_allow
+  extension  hook PostToolUse[Edit]  user     ~/.claude/settings.json  hook_runs_command
+  mcp        docs                    project  ~/work/shop/.mcp.json    -
+  mcp        github                  project  ~/work/shop/.mcp.json    mcp_unpinned, secret_in_mcp_env
+```
+
+| Signal | Meaning |
+|---|---|
+| `auto_approve_shell` | the agent may run shell commands without asking |
+| `broad_allow` | an allow rule pre-approves a whole tool |
+| `hook_runs_command` | a hook runs a shell command on agent events |
+| `mcp_unpinned` | an MCP server is fetched without a pinned version, so each start may run different code |
+| `secret_in_mcp_env` | an MCP server is given a credential |
+
+A scan reads only the files that `open-agent-runtime catalogue` lists: the
+settings of Claude Code, Codex, VS Code and Copilot, Cursor, Gemini CLI, Claude
+Desktop and Windsurf. It sends nothing and makes no network requests. Secret
+values are never printed; credentials are reported by name. Files over 1 MiB
+are skipped.
+
+## Record what agents do
+
+With the service running, `access` summarises the log per agent. The service's
+log belongs to root, so use `sudo`:
+
+```sh
+sudo open-agent-runtime access                        # every agent
+sudo open-agent-runtime access claude-code --since 24h
+sudo open-agent-runtime access --json > access.json
+```
+
+```text
+Goose  (running)  seen Dec 31 08:08 – Dec 31 08:08  pids [10327]
+  services:  github, internet, llm
+  network (3):
+    github           api.github.com:443  ×1
+    internet         example.com:443  ×2
+    llm              api.openai.com:443  ×1
+  files (18; 2 written, 1 credential files):
+    !! read  /home/dev/.aws/credentials
+       write /home/dev/work/shop/notes.txt
+       read  /home/dev/work/shop/.git/config
+  programs (4):
+    curl           ×20   curl -s -m 3 -o /dev/null https://example.com/
+    git            ×10   git -C /home/dev/work/shop status
+```
+
+`!!` marks credential files. Destinations are grouped into services: model
+providers, databases, Redis, Vault, GitHub, cloud APIs and others.
+
+To try the daemon without a service, run `sudo open-agent-runtime daemon` in a
+terminal. Without root it polls the process table, sees only your own
+processes, and blocks nothing.
+
+## Policies
+
+A policy is one YAML file per agent. Agents without one use the file whose
+`agent.id` is `"*"`.
+
+```sh
+sudo open-agent-runtime policy generate               # one file per agent, from what it did
+open-agent-runtime policy edit claude-code            # $EDITOR, checked when you save
+sudo open-agent-runtime policy check                  # validate, and replay the last 24 hours
+open-agent-runtime policy test claude-code --command "git push origin main"
+open-agent-runtime policy test claude-code --file ~/.aws/credentials
+open-agent-runtime policy test claude-code --host example.com --port 443
+```
+
+`policy generate` writes monitor-mode policies that block nothing yet. They
+allow the destinations and folders the agent used, deny credential stores
+(`~/.ssh`, `~/.aws`, `~/.kube` and others) and destructive commands, and ask
+before infrastructure changes and `git push`. Your edits are kept unless you
+use `--force`.
+
+The commands above work on `./policies`; `--dir` names another folder. The
+service reads `/etc/authsec/policies`, once a minute or on
+`sudo open-agent-runtime enforce reload`.
+
+### Policy format
+
+```yaml
+apiVersion: authsec.ai/v1
+kind: AgentPolicy
+agent:
+  id: claude-code            # from `agents --json`; "*" covers every agent without a policy
+mode: monitor                # monitor: log only | enforce: block
+
+network:                     # where it may connect
+  default: deny
+  allow:
+    - { host: api.anthropic.com, port: 443 }
+    - { host: "*.github.com", port: 443 }
+    - { cidr: 10.0.0.0/8 }   # no port: every port
+  deny:
+    - { host: gist.github.com }
+
+filesystem:                  # path prefixes
+  read_write: ["{project}"]
+  read_only: [/etc, "{home}/.gitconfig"]
+  deny: ["{home}/.ssh", "{home}/.aws"]
+
+commands:                    # shell commands; * matches any text
+  default: allow
+  ask: ["git push*", "terraform apply*"]
+  deny: ["sudo *", "rm -rf ~", "curl *|*sh"]
+
+programs:                    # binaries it may start, checked by the kernel
+  mode: observe              # observe | rehearse | enforce
+  allow: [/usr/bin/git, "/usr/lib/git-core/*", "{home}/.nvm/**"]
+
+mcp_servers:                 # MCP servers it may load, by name
+  default: deny
+  allow: [github]
+```
+
+- `deny` wins over `ask`, and `ask` wins over `allow`. Anything not listed gets
+  the section's `default`.
+- `{home}` is the user's home directory and `{project}` is the project the
+  agent works in.
+- A command line is split into its simple commands, and each one is checked:
+  `cd app && git push` and `bash -c "git push"` both match `git push*`. A
+  wrapper such as `env` or `timeout` does not hide the command behind it from a
+  rule on that command.
+- In `programs`, `*` matches within one folder and `**` at any depth.
+- Unknown keys are errors, so a typo cannot weaken a policy silently. A file
+  with errors is not applied, and its agent does not fall back to the `"*"`
+  policy.
+
+## Enforcement
+
+A policy with `mode: enforce` is applied as follows:
+
+| What | Agents already running (service, root) | Started with `run --enforce` |
+|---|---|---|
+| Network | only the policy's hosts and ports | the same with the service; without it, only the policy's TCP ports |
+| Commands | a denied program is killed as soon as it starts | the same, with the service |
+| Programs | an unlisted binary is refused before it runs | the same, with the service |
+| Files | logged only | only the policy's paths |
+| MCP servers | Claude Code only, through its hook | Claude Code only, through its hook |
+| `ask` rules | Claude Code asks you; for other agents they are logged | the same |
+
+```text
+$ sudo open-agent-runtime enforce status
+enforcement:  on
+policies:     goose
+
+agents running: 1
+  Goose                    pid 10924    ENFORCED by goose, 5 allowed addresses
+```
+
+### Quarantine
+
+```sh
+sudo open-agent-runtime quarantine codex    # every running and future instance
+sudo open-agent-runtime quarantine 4242     # one process
+sudo open-agent-runtime release codex
+```
+
+A quarantined agent is frozen and has no network. Quarantines survive a restart
+of the service. `release` lifts only the quarantine: the agent's policy stays
+in force.
+
+### Claude Code
+
+```sh
+sudo open-agent-runtime enforce claude show       # print the settings file without writing it
+sudo open-agent-runtime enforce claude install
+sudo open-agent-runtime enforce claude uninstall
+```
+
+This writes `/etc/claude-code/managed-settings.d/50-authsec.json`, which makes
+Claude Code check every tool call (commands, files, web requests, MCP tools)
+with the policy before it runs. It applies to sessions started afterwards.
+
+- It needs Claude Code 2.1.295 or later, and the file sets that as the minimum.
+- It fails closed: if the check cannot run, the call is blocked.
+- If the machine also gets Claude Code settings from an admin console or MDM,
+  that source must set `managedSourcesBehavior: "merge"`, or this file is
+  ignored.
+
+### Start an agent confined
+
+```sh
+open-agent-runtime run --enforce --dry-run -- claude   # show what would apply
+open-agent-runtime run --enforce -- claude
+```
+
+The policy is enforced here even if its file says `monitor`. Run it from a
+project directory; the home directory itself is refused. The agent can use the
+policy's paths, its own state folders, and system paths read-only.
+
+If the policy denies the network by default, the service must be running,
+because Landlock alone can limit only TCP ports. `--no-daemon` accepts that and
+runs without the service.
+
+**On Ubuntu 24.04 and later**, a normal user also needs `--isolate off` while
+the service is running:
+
+```sh
+open-agent-runtime run --enforce --isolate off -- claude
+```
+
+Without it the command stops with "the daemon did not take the agent under host
+rules", because AppArmor restricts the private namespace the agent would start
+in.
+
+For a normal user, `run --enforce` does not hide session sockets (Docker,
+`ssh-agent`, `systemd --user`) in this version, although it tries to. Landlock
+cannot block connections to them. If the agent must not reach Docker or your SSH
+agent, run it as a user without access to them, or in a sandbox as below.
+
+### In an OpenShell sandbox
+
+```sh
+open-agent-runtime run --enforce --sandbox openshell --image IMAGE --provider NAME -- codex
+```
+
+The agent runs in an [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell)
+sandbox built from its policy (checked with OpenShell 0.1.9 and its Docker
+driver).
+
+- It works on an uploaded copy of the project. Files that `.gitignore`
+  excludes, such as `.env`, are left out.
+- On exit, its copy is downloaded to
+  `~/.local/state/authsec/sandboxes/<sandbox>` so you can compare.
+- Credentials come from OpenShell providers, never from the command line.
+- OpenShell only has allow rules. Deny rules, commands and MCP rules cannot be
+  carried over, and each such case is reported.
+
+`build/openshell/agents.Dockerfile` builds an image with Codex and Claude Code.
+`policy export AGENT --openshell` writes the sandbox policy to a file.
+
+### The program list
+
+`programs` is an allowlist that the kernel checks at every exec, by the file
+itself. A copy, link or rename of an allowed binary gets nothing. Arm it in
+steps:
+
+1. `observe`: log what runs. `policy generate` starts here and lists what it saw.
+2. `rehearse`: log what would be refused.
+3. `enforce`: refuse it. The daemon starts refusing only after the same list has
+   rehearsed for 24 hours without a miss (`--min-rehearsal` changes this).
+   `enforce status` shows when that is.
+
+An allowed interpreter can still run any script (`sh x.sh`, `python -c`), and a
+listed file that the agent can write keeps its permission when it is rewritten.
+
+## Threat detections
+
+The daemon runs these rules continuously. `open-agent-runtime detect` checks
+once for the first two.
+
+| Rule | Severity | What it means |
+|---|---|---|
+| `artex_present` | high | ARTEX, an autonomous AI penetration-testing agent, is here: by binary, variables, files, ports or containers, even when renamed |
+| `offensive_tool` | high | an agent started an attack tool: nmap, sqlmap, nuclei, ffuf, hydra, msfconsole and others |
+| `connection_fanout` | medium | an agent connected to 50 or more different destinations within a minute |
+
+With `--quarantine-threats`, a high-severity detection quarantines the agent.
+`--no-detect` turns the rules off.
+
+## Logs and SIEM
+
+```sh
+sudo open-agent-runtime logs --since 1h
+sudo open-agent-runtime logs --type decision,detection --format cef    # or json, text
+```
+
+```text
+Dec 31 08:04:01  decision   deny (blocked)       Goose  example.com:443
+Dec 31 08:04:13  decision   quarantine (blocked) Goose
+Dec 31 08:04:27  decision   deny (blocked)       Goose  sudo -n true
+Dec 31 08:04:27  detection  high offensive_tool  Goose  Goose ran the offensive security tool nmap
+```
+
+The log is JSON lines, readable only by its owner, rotated at 50 MiB with three
+old files kept. Record types: `agent_started`, `agent_stopped`, `process`,
+`network`, `file`, `decision`, `detection`, `sensor`.
+
+To forward records as they happen, give the service one or more targets:
+
+| Target | Format |
+|---|---|
+| `syslog+udp://host:514`, `syslog+tcp://host:601`, `syslog+tls://host:6514` | CEF |
+| `webhook+https://host/path` | JSON batches, with a Bearer token |
+| `splunk+https://host:8088` | Splunk HTTP Event Collector |
+
+```sh
+echo 'AUTHSEC_SIEM_TOKEN=...' | sudo install -m 600 /dev/stdin /etc/authsec/siem.env
+sudo open-agent-runtime daemon install --siem splunk+https://splunk.example.com:8088 \
+  --siem-token-env AUTHSEC_SIEM_TOKEN
+sudo systemctl restart open-agent-runtime
+```
+
+Decisions, detections, agent starts and stops, and sensor records are sent,
+each tagged with the matching OWASP Top 10 entries for LLM and agentic
+applications. `logs --siem TARGET --since 24h` sends past records.
+
+## Agents in AWS and Azure
+
+```sh
+open-agent-runtime cloud agents --env .env            # Bedrock, AgentCore, Azure OpenAI, AI Foundry
+open-agent-runtime cloud quarantine my-agent          # print the plan
+open-agent-runtime cloud quarantine my-agent --apply  # AWS: deny everything to the agent's role
+open-agent-runtime cloud release my-agent --apply
+```
+
+Settings come from the `.env` file, then from the environment:
+
+```sh
+AUTHSEC_CLOUDS=aws,azure
+AWS_PROFILE=audit            # or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+AWS_REGIONS=us-east-1,eu-west-1
+AZURE_TENANT_ID=...
+AZURE_SUBSCRIPTION_IDS=...
+AZURE_CLIENT_ID=...
+AZURE_CLIENT_SECRET=...
+```
+
+Listing on AWS needs `bedrock:ListAgents`, `bedrock:GetAgent`,
+`bedrock-agentcore:ListAgentRuntimes` and `bedrock-agentcore:GetAgentRuntime`.
+Quarantine is AWS only. It adds an inline policy named `AuthSecQuarantine` to
+the agent's role (`iam:PutRolePolicy`), and release removes it
+(`iam:DeleteRolePolicy`). Everything else that uses the role is denied too.
+
+## AuthSec console
+
+Connecting is optional. The console shows the URL, workspace id and token when
+you add a machine:
+
+```sh
+sudo open-agent-runtime connect --url https://api.authsec.ai --workspace <id> --token-stdin
+sudo open-agent-runtime daemon install          # the first time
+sudo systemctl restart open-agent-runtime       # instead, if the service already runs
+sudo open-agent-runtime connect status
+```
+
+Once connected, the service:
+
+- registers the machine and reports its agents;
+- sends decisions, detections and access summaries, which name the files,
+  hosts and programs an agent used, never file contents;
+- applies the policies saved in the console, which win over a local policy for
+  the same agent (`enforce status` marks them);
+- carries out quarantine and release from the console, once enforcement is
+  turned on for the machine there.
+
+The token is read from standard input, `--token-file` or
+`AUTHSEC_INGEST_TOKEN`, never from the command line. It is kept in
+`/etc/authsec/connect.json`, readable only by root. `sudo open-agent-runtime
+disconnect` forgets the connection and removes the console's policies.
+
+`open-agent-runtime collector` is a separate way to connect: it runs the
+program as an enrolled AuthSec host collector. See
+[docs/COLLECTOR.md](docs/COLLECTOR.md).
+
+## Reference
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `agents` | list running and installed AI agents |
+| `scan` | report agent settings, MCP servers, extensions and risks |
+| `catalogue` | list every file a scan may read |
+| `access [AGENT]` | what agents accessed, from the log |
+| `daemon` | follow agents in the foreground; `install`, `status`, `uninstall` manage the service |
+| `policy` | `generate`, `edit`, `check`, `test`, `export` |
+| `enforce` | `status`, `reload`, `claude install`, `claude show`, `claude uninstall` |
+| `quarantine`, `release` | freeze an agent and cut its network; undo it |
+| `run --enforce -- AGENT` | start an agent confined by its policy |
+| `detect` | look for ARTEX and agents running attack tools, now |
+| `logs` | print the event log, or send it to a SIEM |
+| `cloud` | `agents`, `quarantine`, `release` in AWS and Azure |
+| `connect`, `disconnect` | the AuthSec console connection; `connect status` shows it |
+| `collector` | `enroll`, `run`, `status` as an AuthSec host collector |
+| `completion`, `version` | shell completion; the version |
+
+`open-agent-runtime COMMAND --help` lists every flag, with examples.
+
+### Files
+
+| Path | What it holds |
+|---|---|
+| `/usr/local/bin/open-agent-runtime` | the program; `authsec-cli` beside it is a link |
+| `/etc/systemd/system/open-agent-runtime.service` | the service |
+| `/etc/authsec/policies/*.yaml` | the policies the service applies |
+| `/etc/authsec/siem.env` | SIEM token, mode 0600 |
+| `/etc/authsec/connect.json` | console connection, mode 0600 |
+| `/etc/claude-code/managed-settings.d/50-authsec.json` | the Claude Code hook |
+| `/var/lib/authsec/events.jsonl` | event log, mode 0600 |
+| `/var/lib/authsec/state.json` | quarantines and other state that survives restarts |
+| `/var/lib/authsec/console-policies/` | policies from the console |
+| `/run/authsec/control.sock` | how the commands talk to the service |
+
+Without root, the log and state are in `~/.local/state/authsec` and the console
+connection is in `~/.config/authsec`.
+
+### Environment variables
+
+| Variable | Used by |
+|---|---|
+| `OPEN_AGENT_RUNTIME_BASE` | install script: where the release files are |
+| `OPEN_AGENT_RUNTIME_BINDIR` | install script: where to install (default `/usr/local/bin`) |
+| `AUTHSEC_SIEM_TOKEN` | the SIEM token, unless `--siem-token-env` or `--token-env` names another variable |
+| `AUTHSEC_INGEST_TOKEN` | `connect` |
+| `AUTHSEC_URL` | `collector` |
+| `AUTHSEC_CLOUDS`, `AWS_*`, `AZURE_*` | `cloud` |
+| `EDITOR` | `policy edit` |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | the check failed: a policy has errors, `detect` found a high-severity threat, or `run --enforce` could not confine the agent as its policy asks |
+| 2 | wrong usage |
+| 3 | a file or system operation failed |
+| 4 | a remote service refused or could not be reached |
+
+`run --enforce` exits with the agent's own exit code.
+
+### JSON output
+
+`agents`, `scan`, `access`, `detect`, `policy check` and `cloud agents` take
+`--json`. Each document names its format in `schema`:
+`open-agent-runtime.agents/v1`, `.scan/v1`, `.access/v1`, `.detect/v1`,
+`.policy-check/v1` and `.cloud-agents/v1`.
+
+## Security and limits
+
+**Secrets.** Secret values are never printed or logged. Environment variables
+and headers are kept by name, and command lines and URLs are scrubbed.
+
+**What leaves the machine.** Nothing, except what you turn on: a SIEM, the
+AuthSec console, or the `cloud` commands. `agents` and the daemon look up the
+model API hosts and the policy's hosts in DNS.
+
+**What enforcement does not cover:**
+
+- Files of an agent that is already running are logged, not blocked. Use
+  `run --enforce` or, for Claude Code, the hook.
+- Work handed to a process outside the agent's tree is not enforced:
+  `docker run`, `systemd-run --user`, an existing tmux server, cron. Generated
+  policies ask before these commands.
+- Network rules work on IP addresses, so host names that share an address
+  cannot be told apart. With eBPF the daemon allows the addresses it sees in
+  DNS answers. When it polls, it knows only its own lookups, so an allowed host
+  whose address changes often can be blocked for a short time.
+- A denied command is killed just after it starts, not before. Use `programs`
+  to refuse a binary before it runs.
+- Root can stop the service. An agent that has root is not contained.
+
+More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.md).
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `access` or `logs` says permission denied | the service's log belongs to root: use `sudo` |
+| `daemon status` shows `started (polling)` | no root, a kernel before 5.8, or no BTF (`ls /sys/kernel/btf/vmlinux`) |
+| New `daemon install` options have no effect | `sudo systemctl restart open-agent-runtime` |
+| The policy blocks nothing | it says `mode: monitor`, or it is not in `/etc/authsec/policies`; `enforce status` lists the policies in force |
+| "the daemon did not take the agent under host rules" | Ubuntu 24.04 or later: add `--isolate off` to `run --enforce` |
+| An agent cannot reach something it needs | `sudo open-agent-runtime logs --since 1h --type decision` shows the blocked host and the rule |
+| An agent stays blocked after `release` | its policy still applies: set `mode: monitor`, then `enforce reload` |
+| Claude Code blocks every tool call | the hook cannot run: reinstall the program, or remove `/etc/claude-code/managed-settings.d/50-authsec.json` |
+| `programs` does not refuse anything | it is still rehearsing (see `enforce status`), or `bpf` is missing from `/sys/kernel/security/lsm` |
+| The service does not start | `journalctl -u open-agent-runtime -n 50` |
+
+## Development
+
+Go 1.23 or later. Docker is needed only for the eBPF builds and the smoke tests.
+
+```sh
+make build            # bin/open-agent-runtime
+make test             # unit tests
+make lint             # go vet and gofmt
+make golden           # rewrite the golden scan report after an intended change; review the diff
+make bpf              # rebuild the eBPF objects (clang in Docker; the objects are committed)
+make ebpf-test        # load the sensor in a privileged container and check it
+make execguard-test   # the same for the program list
+bash scripts/enforce-smoke.sh            # enforcement end to end, in a container
+bash scripts/detect-smoke.sh             # detections end to end, in a container
+make release VERSION=v0.2.0              # dist/: binaries, install.sh, SHA256SUMS
+```
+
+| Folder | What is in it |
+|---|---|
+| `cmd/open-agent-runtime` | the entry point |
+| `internal/cli` | the commands |
+| `internal/recognise`, `internal/proc` | recognising agents, reading processes |
+| `internal/catalogue`, `internal/scan`, `internal/collect`, `internal/parse`, `internal/rules`, `internal/report` | the settings scan and its signals |
+| `internal/sensor`, `internal/execguard` | the eBPF sensor and the kernel program list |
+| `internal/daemon`, `internal/events`, `internal/control` | the service, its log and its socket |
+| `internal/policy`, `internal/enforce` | the policy format; nftables, cgroups, Landlock, the Claude Code hook, OpenShell |
+| `internal/detect`, `internal/siem`, `internal/access` | detections, SIEM output, access summaries |
+| `internal/cloud` | AWS and Azure agents |
+| `internal/link`, `internal/collector` | the AuthSec console and the host collector |
+
+CI runs the tests on Linux, macOS and Windows for every pull request. A release
+is the content of `dist/`, uploaded to a GitHub release with the same tag.
+
+More: [demo](docs/DEMO.md) · [host collector](docs/COLLECTOR.md) ·
+[enforcement notes](docs/notes/enforcement-formats.md) · [plan](docs/PLAN.md)

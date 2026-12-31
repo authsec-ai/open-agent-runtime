@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/link"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/link"
 	"github.com/spf13/cobra"
 )
 
@@ -72,9 +72,9 @@ decisions and detections to the console's logs, applies the policies saved
 in the console (they win over a local policy for the same agent) and carries
 out quarantine and release from the console once enforcement is turned on
 there.`,
-		Example: `  sudo authsec-cli connect --url https://api.authsec.ai --workspace <id> --token-stdin
-  sudo systemctl restart authsec-agent-kit
-  authsec-cli connect status`,
+		Example: `  sudo open-agent-runtime connect --url https://api.authsec.ai --workspace <id> --token-stdin
+  sudo systemctl restart open-agent-runtime
+  open-agent-runtime connect status`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			tok, err := readToken(cmd.InOrStdin(), tokenStdin, tokenFile)
@@ -87,7 +87,7 @@ there.`,
 			}
 			path := link.Path()
 			if _, err := os.Stat(path); err == nil && !force {
-				return usageErr("%s exists: run 'authsec-cli disconnect' first, or add --force", path)
+				return usageErr("%s exists: run 'open-agent-runtime disconnect' first, or add --force", path)
 			}
 			out := cmd.OutOrStdout()
 			if !noCheck {
@@ -104,7 +104,7 @@ there.`,
 			}
 			fmt.Fprintf(out, "saved %s\n", path)
 			if os.Geteuid() == 0 {
-				fmt.Fprintln(out, "restart the daemon to use it: sudo systemctl restart authsec-agent-kit")
+				fmt.Fprintln(out, "restart the daemon to use it: sudo systemctl restart open-agent-runtime")
 			} else {
 				fmt.Fprintln(out, "note: a daemon running as root reads /etc/authsec/connect.json; run connect with sudo for it")
 			}
@@ -170,7 +170,7 @@ func newDisconnectCmd() *cobra.Command {
 				fmt.Fprintln(out, "not connected")
 				return nil
 			}
-			fmt.Fprintln(out, "restart the daemon to stop using it: sudo systemctl restart authsec-agent-kit")
+			fmt.Fprintln(out, "restart the daemon to stop using it: sudo systemctl restart open-agent-runtime")
 			return nil
 		},
 	}

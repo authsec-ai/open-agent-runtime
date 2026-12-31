@@ -20,7 +20,7 @@ docker run --rm --privileged --cgroupns host -v "$out":/t ubuntu:24.04 \
 
 echo "== the daemon"
 mkdir -p "$out/e2e/policies"
-CGO_ENABLED=0 go build -o "$out/e2e/authsec-cli" ./cmd/authsec-cli
+CGO_ENABLED=0 go build -o "$out/e2e/open-agent-runtime" ./cmd/open-agent-runtime
 cat > "$out/e2e/policies/codex.yaml" <<'YAML'
 apiVersion: authsec.ai/v1
 kind: AgentPolicy
@@ -38,11 +38,11 @@ cat > "$out/e2e/run.sh" <<'SH'
 apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables >/dev/null
 mount -t securityfs none /sys/kernel/security 2>/dev/null
 mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null
-/e2e/authsec-cli daemon run --policies /e2e/policies --log /e2e/events.jsonl --min-rehearsal 0 --no-connect --no-detect 2>/e2e/daemon.err &
+/e2e/open-agent-runtime daemon run --policies /e2e/policies --log /e2e/events.jsonl --min-rehearsal 0 --no-connect --no-detect 2>/e2e/daemon.err &
 D=$!
 sleep 4
 mkdir -p /tmp/proj
-/e2e/authsec-cli run --enforce --dir /e2e/policies --project /tmp/proj --agent codex -- sh -c '
+/e2e/open-agent-runtime run --enforce --dir /e2e/policies --project /tmp/proj --agent codex -- sh -c '
   /usr/bin/true && echo "listed: ran"
   /usr/bin/id >/dev/null 2>&1 && echo "unlisted: ran" || echo "unlisted: refused"
   cp /usr/bin/true /tmp/proj/t2 && /tmp/proj/t2 && echo "copy of listed: ran" || echo "copy of listed: refused"

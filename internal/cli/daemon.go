@@ -17,17 +17,18 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/collector"
-	"github.com/authsec-ai/authsec-cli/internal/daemon"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/link"
-	"github.com/authsec-ai/authsec-cli/internal/siem"
+	"github.com/authsec-ai/open-agent-runtime/internal/collector"
+	"github.com/authsec-ai/open-agent-runtime/internal/daemon"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/link"
+	"github.com/authsec-ai/open-agent-runtime/internal/siem"
 )
 
 const (
-	unitName    = "authsec-agent-kit.service"
-	unitPath    = "/etc/systemd/system/" + unitName
-	installPath = "/usr/local/bin/authsec-cli"
+	unitDir     = "/etc/systemd/system"
+	unitName    = "open-agent-runtime.service"
+	unitPath    = unitDir + "/" + unitName
+	installPath = "/usr/local/bin/open-agent-runtime"
 )
 
 func newDaemonCmd() *cobra.Command {
@@ -93,7 +94,7 @@ func newDaemonCmd() *cobra.Command {
 			col, err := collector.New(collector.Options{Version: Version, StateDir: collectorState,
 				PolicyDir: filepath.Join(collectorState, "policies"), Status: func(s string) { fmt.Fprintln(errOut, s) }})
 			if err != nil {
-				return ioErr(fmt.Errorf("collector: %w (enroll with 'authsec-cli collector enroll')", err))
+				return ioErr(fmt.Errorf("collector: %w (enroll with 'open-agent-runtime collector enroll')", err))
 			}
 			opts.Link, opts.ConsolePolicyDir = col, filepath.Join(collectorState, "policies")
 			fmt.Fprintf(errOut, "collector %s: %s\n", col.State().CollectorID, col.State().URL)
@@ -107,7 +108,7 @@ func newDaemonCmd() *cobra.Command {
 					LogPath: logPath, Status: func(s string) { fmt.Fprintln(errOut, s) }})
 				fmt.Fprintf(errOut, "console: %s, workspace %s\n", lc.Base(), lc.WorkspaceID)
 			case !errors.Is(err, os.ErrNotExist):
-				return ioErr(fmt.Errorf("console connection: %w (fix it, run 'authsec-cli disconnect', or pass --no-connect)", err))
+				return ioErr(fmt.Errorf("console connection: %w (fix it, run 'open-agent-runtime disconnect', or pass --no-connect)", err))
 			}
 		}
 		err = daemon.Run(ctx, opts)
@@ -121,13 +122,13 @@ func newDaemonCmd() *cobra.Command {
 		Short: "Follow agents in the background and log what they do",
 		Long: `Runs the sensor in the foreground: it follows every running AI agent and logs
 the programs it starts, the files it opens and where it connects (see
-'authsec-cli access').
+'open-agent-runtime access').
 
 On Linux as root it uses eBPF (kernel 5.8+ with BTF). Otherwise it polls the
 process table and logs agents and their connections, but not files.`,
-		Example: `  sudo authsec-cli daemon                 # foreground, Ctrl-C to stop
-  sudo authsec-cli daemon install         # systemd service, starts at boot
-  authsec-cli daemon status`,
+		Example: `  sudo open-agent-runtime daemon                 # foreground, Ctrl-C to stop
+  sudo open-agent-runtime daemon install         # systemd service, starts at boot
+  open-agent-runtime daemon status`,
 		Args: cobra.NoArgs,
 		RunE: run,
 	}
@@ -145,8 +146,8 @@ process table and logs agents and their connections, but not files.`,
 		c.Flags().StringArrayVar(&siemSpecs, "siem", nil, "forward records to a SIEM: syslog+udp|tcp|tls://host:port, webhook+https://..., splunk+https://host:8088 (repeatable)")
 		c.Flags().StringVar(&siemTokenEnv, "siem-token-env", "AUTHSEC_SIEM_TOKEN", "environment variable holding the SIEM token (the name, never the value)")
 		c.Flags().BoolVar(&siemInsecure, "siem-insecure", false, "do not verify the SIEM's TLS certificate (testing only)")
-		c.Flags().BoolVar(&noConnect, "no-connect", false, "do not use the console connection saved by 'authsec-cli connect'")
-		c.Flags().StringVar(&collectorState, "collector-state", "", "run as the enrolled v2 collector kept in this folder (see 'authsec-cli collector')")
+		c.Flags().BoolVar(&noConnect, "no-connect", false, "do not use the console connection saved by 'open-agent-runtime connect'")
+		c.Flags().StringVar(&collectorState, "collector-state", "", "run as the enrolled v2 collector kept in this folder (see 'open-agent-runtime collector')")
 	}
 
 	cmd.AddCommand(runCmd,
@@ -171,10 +172,13 @@ func newDaemonInstallCmd(logPath *string) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "install",
 		Short: "Install and start the systemd service (root)",
-		Long: `Installs authsec-cli as a systemd service reading /etc/authsec/policies.
-A SIEM token goes in /etc/authsec/siem.env (root, mode 0600) as
+		Long: `Installs a systemd service, open-agent-runtime.service, that runs the daemon
+with the policies in /etc/authsec/policies. A SIEM token goes in /etc/authsec/siem.env (root, mode 0600) as
 NAME=value, with NAME given by --siem-token-env; it is never written into the
-unit.`,
+unit.
+
+A service installed before v0.2.0, as ` + oldUnitName + `, is replaced: it
+is stopped, and its options are kept unless you give options here.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var extra []string
@@ -223,17 +227,20 @@ func systemdQuote(a string) string {
 	return `"` + r.Replace(a) + `"`
 }
 
-func unit(bin, logPath string, extra []string) string {
-	var args []string
-	for _, a := range extra {
-		args = append(args, systemdQuote(a))
+// systemdArgs is the end of an ExecStart line: each argument quoted, after a
+// space.
+func systemdArgs(args []string) string {
+	var b strings.Builder
+	for _, a := range args {
+		b.WriteString(" " + systemdQuote(a))
 	}
-	tail := ""
-	if len(args) > 0 {
-		tail = " " + strings.Join(args, " ")
-	}
+	return b.String()
+}
+
+// unit is the service file. tail ends its command line (systemdArgs).
+func unit(bin, logPath, tail string) string {
 	return fmt.Sprintf(`[Unit]
-Description=AuthSec Agent Kit (finds AI agents, logs what they do, enforces their policies)
+Description=Open Agent Runtime (finds AI agents, logs what they do, enforces their policies)
 Documentation=https://authsec.ai
 After=network-online.target
 
@@ -263,10 +270,21 @@ const connDir = "/etc/authsec"
 
 func installService(w io.Writer, logPath string, extra []string) error {
 	if runtime.GOOS != "linux" {
-		return usageErr("daemon install supports systemd (Linux) for now; run 'authsec-cli daemon' under your service manager")
+		return usageErr("daemon install supports systemd (Linux) for now; run 'open-agent-runtime daemon' under your service manager")
 	}
 	if os.Geteuid() != 0 {
-		return usageErr("daemon install needs root: sudo authsec-cli daemon install")
+		return usageErr("daemon install needs root: sudo open-agent-runtime daemon install")
+	}
+	tail := systemdArgs(extra)
+	old, err := findOldService(unitDir)
+	if err != nil {
+		return ioErr(err)
+	}
+	if old != nil && len(extra) == 0 {
+		tail = old.tail
+		if logPath == "" {
+			logPath = old.logPath
+		}
 	}
 	if logPath == "" {
 		logPath = "/var/lib/authsec/events.jsonl"
@@ -284,6 +302,9 @@ func installService(w io.Writer, logPath string, extra []string) error {
 		}
 		fmt.Fprintf(w, "installed %s\n", installPath)
 	}
+	if err := linkOldCommand(oldInstallPath, installPath); err != nil {
+		return ioErr(err)
+	}
 	// The unit makes these writable; systemd refuses to start a service whose
 	// ReadWritePaths are missing, so they exist before it starts.
 	for _, d := range []struct {
@@ -294,16 +315,26 @@ func installService(w io.Writer, logPath string, extra []string) error {
 			return ioErr(fmt.Errorf("create %s: %w", d.path, err))
 		}
 	}
-	if err := os.WriteFile(unitPath, []byte(unit(installPath, logPath, extra)), 0o644); err != nil {
+	if err := os.WriteFile(unitPath, []byte(unit(installPath, logPath, tail)), 0o644); err != nil {
 		return ioErr(err)
 	}
 	fmt.Fprintf(w, "wrote %s\n", unitPath)
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", unitName}} {
-		if out, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
-			return ioErr(fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, out))
-		}
+	if old != nil {
+		err = old.replace(w, connDir, systemctl)
+	} else if err = systemctl("daemon-reload"); err == nil {
+		err = systemctl("enable", "--now", unitName)
 	}
-	fmt.Fprintf(w, "started %s; events go to %s\nCheck it with: authsec-cli daemon status\n", unitName, logPath)
+	if err != nil {
+		return ioErr(err)
+	}
+	fmt.Fprintf(w, "started %s; events go to %s\nCheck it with: open-agent-runtime daemon status\n", unitName, logPath)
+	return nil
+}
+
+func systemctl(args ...string) error {
+	if out, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, out)
+	}
 	return nil
 }
 
@@ -311,22 +342,33 @@ func uninstallService(w io.Writer) error {
 	if os.Geteuid() != 0 {
 		return usageErr("daemon uninstall needs root")
 	}
-	_ = exec.Command("systemctl", "disable", "--now", unitName).Run()
-	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ioErr(err)
+	for _, name := range []string{unitName, oldUnitName} {
+		path := filepath.Join(unitDir, name)
+		if _, err := os.Lstat(path); name == oldUnitName && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		_ = systemctl("disable", "--now", name)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return ioErr(err)
+		}
+		fmt.Fprintf(w, "removed %s (the event log is kept)\n", name)
 	}
-	_ = exec.Command("systemctl", "daemon-reload").Run()
-	fmt.Fprintf(w, "removed %s (the event log is kept)\n", unitName)
+	_ = systemctl("daemon-reload")
 	return nil
 }
 
 func serviceStatus(w io.Writer, logPath string) error {
-	state := "not installed"
-	if _, err := os.Stat(unitPath); err == nil {
-		out, _ := exec.Command("systemctl", "is-active", unitName).Output()
+	name, state, hint := unitName, "not installed", ""
+	if _, err := os.Stat(unitPath); err != nil {
+		if old, _ := findOldService(unitDir); old != nil {
+			name, hint = oldUnitName, "; the name before v0.2.0, switch with: sudo open-agent-runtime daemon install"
+		}
+	}
+	if _, err := os.Stat(filepath.Join(unitDir, name)); err == nil {
+		out, _ := exec.Command("systemctl", "is-active", name).Output()
 		state = strings.TrimSpace(string(out))
 	}
-	fmt.Fprintf(w, "service:   %s (%s)\n", unitName, state)
+	fmt.Fprintf(w, "service:   %s (%s%s)\n", name, state, hint)
 	if logPath == "" {
 		logPath = events.ReadablePath()
 	}

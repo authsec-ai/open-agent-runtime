@@ -11,8 +11,8 @@
 set -euo pipefail
 out="${1:-$(mktemp -d)}"
 mkdir -p "$out/pol"
-CGO_ENABLED=0 go build -o "$out/authsec-cli" ./cmd/authsec-cli
-docker build -q -t authsec-cli-enforce-test -f build/enforce-test.Dockerfile build/ >/dev/null
+CGO_ENABLED=0 go build -o "$out/open-agent-runtime" ./cmd/open-agent-runtime
+docker build -q -t open-agent-runtime-enforce-test -f build/enforce-test.Dockerfile build/ >/dev/null
 
 cat > "$out/pol/goose.yaml" <<'EOF'
 apiVersion: authsec.ai/v1
@@ -58,7 +58,7 @@ chmod +x /opt/goose/goose
 GOOSE=$!
 sleep 2
 grep -q "old connection OPEN" /out/goose.log || fail "test setup: the early connection did not open"
-/out/authsec-cli daemon --no-ebpf --poll 1s --policies /out/pol --log /out/events.jsonl >/out/daemon.log 2>&1 &
+/out/open-agent-runtime daemon --no-ebpf --poll 1s --policies /out/pol --log /out/events.jsonl >/out/daemon.log 2>&1 &
 DAEMON=$!
 sleep 6
 echo "== nft table (early)"; nft list table inet authsec 2>&1 | grep -v '^\s*$' | sed -n '1,200p'
@@ -83,20 +83,20 @@ grep -q "sleep 31 KILLED" /out/goose.log || fail "denied command was not stopped
 grep '"type":"decision"' /out/events.jsonl | grep '"kind":"network"' | grep -q 'api.github.com' && fail "an allowed destination was logged as denied"
 grep '"type":"decision"' /out/events.jsonl | grep '"kind":"network"' | head -2
 
-echo "== quarantine"; /out/authsec-cli quarantine goose; sleep 2
+echo "== quarantine"; /out/open-agent-runtime quarantine goose; sleep 2
 G=$(ls -d /sys/fs/cgroup/authsec/goose-$GOOSE*)
 grep frozen $G/cgroup.events
 grep -q "frozen 1" $G/cgroup.events || fail "not frozen"
 n1=$(wc -l < /out/goose.log); sleep 3; n2=$(wc -l < /out/goose.log)
 [ "$n1" = "$n2" ] || fail "quarantined agent kept running"
-/out/authsec-cli enforce status | sed -n '1,12p'
-echo "== release"; /out/authsec-cli release goose; sleep 4
+/out/open-agent-runtime enforce status | sed -n '1,12p'
+echo "== release"; /out/open-agent-runtime release goose; sleep 4
 n3=$(wc -l < /out/goose.log); [ "$n3" -gt "$n2" ] || fail "released agent did not resume"
 grep -q "frozen 0" $G/cgroup.events || fail "still frozen"
 
 echo "== a user cannot quarantine"
-cp /out/authsec-cli /usr/local/bin/authsec-cli-test && chmod 755 /usr/local/bin/authsec-cli-test
-msg=$(setpriv --reuid=65534 --regid=65534 --clear-groups /usr/local/bin/authsec-cli-test quarantine goose 2>&1 || true)
+cp /out/open-agent-runtime /usr/local/bin/open-agent-runtime-test && chmod 755 /usr/local/bin/open-agent-runtime-test
+msg=$(setpriv --reuid=65534 --regid=65534 --clear-groups /usr/local/bin/open-agent-runtime-test quarantine goose 2>&1 || true)
 echo "non-root got: $msg"
 echo "$msg" | grep -q "needs root" || fail "a non-root user could quarantine"
 
@@ -109,4 +109,4 @@ rmdir /sys/fs/cgroup/authsec/goose-* /sys/fs/cgroup/authsec 2>/dev/null || true
 echo "PASS"
 EOF
 chmod +x "$out/inner.sh"
-docker run --rm --privileged --cgroupns=host -v "$out":/out authsec-cli-enforce-test /out/inner.sh
+docker run --rm --privileged --cgroupns=host -v "$out":/out open-agent-runtime-enforce-test /out/inner.sh

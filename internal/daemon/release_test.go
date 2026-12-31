@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/enforce"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/link"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/link"
 )
 
 // A release of what no quarantine holds answers OK (the run loop still

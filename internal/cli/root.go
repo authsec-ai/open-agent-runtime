@@ -1,4 +1,4 @@
-// Package cli holds the authsec-cli commands.
+// Package cli holds the open-agent-runtime commands.
 package cli
 
 import (
@@ -43,14 +43,14 @@ func ioErr(err error) error { return &ExitError{Code: ExitIO, Err: err} }
 // NewRoot builds the command tree. out and errOut are injected for tests.
 func NewRoot(out, errOut io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use:   "authsec-cli",
+		Use:   "open-agent-runtime",
 		Short: "Find the AI agents on this machine and what they may do",
-		Long: `authsec-cli finds the AI agents on this machine (Claude Code, Cursor, Copilot,
-Codex, ...), what each is allowed to do without asking, the MCP servers and
-extensions they load, and the credentials they can reach.
+		Long: `Open Agent Runtime finds the AI agents on this machine (Claude Code, Cursor,
+Copilot, Codex, ...), what each is allowed to do without asking, and what it
+actually does, and enforces a policy per agent.
 
-It reads only the files listed by 'authsec-cli catalogue' and never reads or
-prints a secret value. 'scan' sends nothing anywhere.`,
+A scan reads only the files listed by 'open-agent-runtime catalogue', never
+reads or prints a secret value, and sends nothing anywhere.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

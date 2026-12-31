@@ -1,6 +1,6 @@
-# authsec-cli as the host collector (authsec-local)
+# Open Agent Runtime as the host collector (authsec-local)
 
-authsec-cli runs as a TRD 2 `linux_collector` against the `/api/iga/v2`
+open-agent-runtime runs as a TRD 2 `linux_collector` against the `/api/iga/v2`
 collector API on the `experimental` branch (contract package 2.2.0, schema 2.0).
 The console's enrollment command works unchanged:
 
@@ -13,12 +13,12 @@ docker run -d --name authsec-collector --privileged --pid host \
 
 Add `--network host --cgroupns host` to also block on the host; without them the
 daemon observes and reports, and says why it does not block. Without Docker:
-`sudo AUTHSEC_URL=... authsec-cli collector run --enrollment-token-file /tmp/t`.
+`sudo AUTHSEC_URL=... open-agent-runtime collector run --enrollment-token-file /tmp/t`.
 `make collector-image` builds the image.
 
 ## What it does
 
-| Contract | authsec-cli |
+| Contract | open-agent-runtime |
 |---|---|
 | Enrollment | One-time token, Ed25519 installation key, nonce. A lost answer is fetched again with the same key and nonce. State in `/var/lib/authsec-local/collector.json` (0600). |
 | Credential (24 h) | Rotated in its last 6 hours, signed with the installation key (`authsec.collector.rotate.v1`). |
@@ -81,4 +81,4 @@ sessions of the same tool), which used to keep only one session's.
    observe can be published to a real collector.
 9. **The credential lasts 24 hours.** A collector that does not rotate fails
    with "credential rejected", which matches the report's host collector
-   failure. authsec-cli rotates it.
+   failure. open-agent-runtime rotates it.

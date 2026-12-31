@@ -3,7 +3,7 @@ package cli
 // run --enforce --sandbox openshell: the agent runs in an NVIDIA OpenShell
 // sandbox built from its policy. Checked against OpenShell v0.1.9 (Docker
 // compute driver): the project is uploaded (Docker has no bind mounts), the
-// agent runs in it with a terminal, OpenShell's denials go to the AuthSec
+// agent runs in it with a terminal, OpenShell's denials go to the event
 // log, and the agent's copy of the project is downloaded when it exits.
 
 import (
@@ -24,9 +24,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // openshellImageHint is how to get an image with the agents in it.
@@ -46,7 +46,7 @@ func runOpenShell(cmd *cobra.Command, p *policy.Policy, id string, args []string
 		return usageErr("%v", err)
 	}
 	for _, n := range exp.Notes {
-		fmt.Fprintf(errOut, "authsec: note: %s\n", n)
+		fmt.Fprintf(errOut, "open-agent-runtime: note: %s\n", n)
 	}
 	name := sandboxName(id, os.Getpid())
 	work := "/sandbox/" + filepath.Base(o.project) // where `--upload <dir>` puts it
@@ -74,7 +74,7 @@ func runOpenShell(cmd *cobra.Command, p *policy.Policy, id string, args []string
 		}
 		return c.Run()
 	}
-	fmt.Fprintf(errOut, "authsec: creating OpenShell sandbox %s from %s; the agent works on a copy of %s at %s\n", name, o.image, o.project, work)
+	fmt.Fprintf(errOut, "open-agent-runtime: creating OpenShell sandbox %s from %s; the agent works on a copy of %s at %s\n", name, o.image, o.project, work)
 	if err := run(create, false); err != nil {
 		// A sandbox that failed to start can still exist (phase Error).
 		_ = exec.Command(osBin, "sandbox", "delete", name).Run()
@@ -84,7 +84,7 @@ func runOpenShell(cmd *cobra.Command, p *policy.Policy, id string, args []string
 		defer func() { _ = exec.Command(osBin, "sandbox", "delete", name).Run() }()
 	}
 
-	// OpenShell's decisions go to the AuthSec log while the agent runs.
+	// OpenShell's decisions go to the event log while the agent runs.
 	ctx, stop := context.WithCancel(context.Background())
 	relay := newDenialRelay(id, name, errOut)
 	var wg sync.WaitGroup
@@ -136,14 +136,14 @@ func runOpenShell(cmd *cobra.Command, p *policy.Policy, id string, args []string
 	stop()
 	wg.Wait()
 	if n, failed := follower.counts(); n+failed > 0 {
-		fmt.Fprintf(errOut, "authsec: the sandbox's network rules were updated %d time(s) while the agent ran", n)
+		fmt.Fprintf(errOut, "open-agent-runtime: the sandbox's network rules were updated %d time(s) while the agent ran", n)
 		if failed > 0 {
 			fmt.Fprintf(errOut, "; %d update(s) failed", failed)
 		}
-		fmt.Fprintf(errOut, " (details in the AuthSec log)\n")
+		fmt.Fprintf(errOut, " (details in the event log)\n")
 	}
 	if n := relay.count(); n > 0 {
-		fmt.Fprintf(errOut, "authsec: OpenShell denied %d connection(s); they are in the AuthSec log (%s)\n", n, relay.where())
+		fmt.Fprintf(errOut, "open-agent-runtime: OpenShell denied %d connection(s); they are in the event log (%s)\n", n, relay.where())
 	}
 
 	// The agent's work is in the sandbox: copy it out, never over the project.
@@ -151,14 +151,14 @@ func runOpenShell(cmd *cobra.Command, p *policy.Policy, id string, args []string
 		dest := filepath.Join(sandboxStateDir(), name)
 		if err := os.MkdirAll(dest, 0o700); err == nil {
 			if err := exec.Command(osBin, "sandbox", "download", name, work, dest).Run(); err == nil {
-				fmt.Fprintf(errOut, "authsec: the agent's copy of the project is in %s\nauthsec:   compare: diff -ru --exclude=.git %s %s\n", dest, o.project, dest)
+				fmt.Fprintf(errOut, "open-agent-runtime: the agent's copy of the project is in %s\nopen-agent-runtime:   compare: diff -ru --exclude=.git %s %s\n", dest, o.project, dest)
 			} else {
-				fmt.Fprintf(errOut, "authsec: could not download the agent's work (%v)\n", err)
+				fmt.Fprintf(errOut, "open-agent-runtime: could not download the agent's work (%v)\n", err)
 			}
 		}
 	}
 	if o.keep {
-		fmt.Fprintf(errOut, "authsec: sandbox %s is kept; delete it with: openshell sandbox delete %s\n", name, name)
+		fmt.Fprintf(errOut, "open-agent-runtime: sandbox %s is kept; delete it with: openshell sandbox delete %s\n", name, name)
 	}
 
 	var ee *exec.ExitError

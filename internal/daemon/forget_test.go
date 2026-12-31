@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
 // DNS answers and LLM addresses learnt at run time are forgotten, so the

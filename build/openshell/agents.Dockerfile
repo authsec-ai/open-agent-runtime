@@ -1,10 +1,10 @@
-# Agent image for `authsec-cli run --sandbox openshell`: OpenShell's base
-# image plus the coding agents authsec-cli knows how to launch there.
+# Agent image for `open-agent-runtime run --sandbox openshell`: OpenShell's base
+# image plus the coding agents open-agent-runtime knows how to launch there.
 #
 #   docker build -t authsec/openshell-agents:latest -f build/openshell/agents.Dockerfile build/openshell
 #
 # OpenShell runs the sandbox as an unprivileged user and matches network rules
-# against the program that connects (or a parent); authsec-cli's rules cover
+# against the program that connects (or a parent); open-agent-runtime's rules cover
 # every program in the sandbox, which runs only the agent.
 FROM nvcr.io/nvidia/base/ubuntu:24.04
 

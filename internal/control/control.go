@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // Ops.
@@ -30,7 +30,7 @@ const (
 	OpSandbox    = "sandbox"     // run --sandbox openshell: a sandbox started, is alive, or ended
 )
 
-// Sandbox is an agent running in a sandbox started by `authsec-cli run`. The
+// Sandbox is an agent running in a sandbox started by `open-agent-runtime run`. The
 // runner reports it when it starts, every SandboxRefresh while it runs, and
 // when it ends; the daemon forgets one it has not heard from in
 // SandboxExpiry.

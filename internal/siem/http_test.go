@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // fakeToken is planted in the environment; it must never show up anywhere
@@ -101,7 +101,7 @@ func TestWebhookBatchesAndAuth(t *testing.T) {
 			t.Errorf("batch %d has %d records, want %d", i, len(batch), want)
 		}
 		first := batch[0]
-		if first["type"] != "decision" || first["host"] != "box-1" || first["agentkit_version"] != "1.0" {
+		if first["type"] != "decision" || first["host"] != "box-1" || first["runtime_version"] != "1.0" {
 			t.Errorf("record fields: %v", first)
 		}
 		if tags, _ := first["tags"].([]any); len(tags) == 0 {
@@ -182,7 +182,7 @@ func TestSplunkHEC(t *testing.T) {
 		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
 			t.Fatalf("line %d: %v", n, err)
 		}
-		if ev.Sourcetype != "authsec:agentkit" || ev.Host != "box-2" || ev.Event["type"] != "decision" ||
+		if ev.Sourcetype != "authsec:open-agent-runtime" || ev.Host != "box-2" || ev.Event["type"] != "decision" ||
 			ev.Time != float64(t0.UnixMilli())/1000 {
 			t.Errorf("line %d: %+v", n, ev)
 		}

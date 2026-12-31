@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // Summary is everything one agent (by id, across runs) was seen doing.

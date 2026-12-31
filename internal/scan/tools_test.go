@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/report"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/report"
 )
 
 var plantedTools = []string{

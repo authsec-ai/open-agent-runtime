@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
 )
 
-// AgentsSchema names the JSON format of `authsec-cli agents`.
-const AgentsSchema = "authsec-cli.agents/v1"
+// AgentsSchema names the JSON format of `open-agent-runtime agents`.
+const AgentsSchema = "open-agent-runtime.agents/v1"
 
 // Installed is an agent found in configuration only.
 type Installed struct {
@@ -22,7 +22,7 @@ type Installed struct {
 	Path string `json:"path"`
 }
 
-// Agents is the output of `authsec-cli agents`.
+// Agents is the output of `open-agent-runtime agents`.
 type Agents struct {
 	Schema    string            `json:"schema"`
 	TakenAt   time.Time         `json:"taken_at"`

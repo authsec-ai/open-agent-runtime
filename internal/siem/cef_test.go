@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 var t0 = time.Date(2026, 11, 13, 10, 0, 0, 123e6, time.UTC)
@@ -105,7 +105,7 @@ func TestFormatCEFNetworkDeny(t *testing.T) {
 		Agent: &events.Agent{ID: "claude-code", Name: "Claude Code", PID: 4242, User: "alice"},
 		Dst:   &events.Dst{IP: "93.184.216.34", Port: 443, Host: "example.com", Service: "https"}}
 	line := FormatCEF(r, "1.2.3", "build-01")
-	if !strings.HasPrefix(line, "CEF:0|AuthSec|Agent Kit|1.2.3|decision:network:deny|Agent network deny|7|") {
+	if !strings.HasPrefix(line, "CEF:0|AuthSec|Open Agent Runtime|1.2.3|decision:network:deny|Agent network deny|7|") {
 		t.Fatalf("header: %s", line)
 	}
 	_, ext := parseCEF(t, line)
@@ -133,7 +133,7 @@ func TestFormatCEFHostileValues(t *testing.T) {
 		Path:  "/tmp/we ird=name\\x|y", Args: nil}
 	line := FormatCEF(r, "1.0|evil\\ver\nsion", "host=1|2")
 	h, ext := parseCEF(t, line)
-	if h[0] != "CEF:0" || h[1] != "AuthSec" || h[2] != "Agent Kit" {
+	if h[0] != "CEF:0" || h[1] != "AuthSec" || h[2] != "Open Agent Runtime" {
 		t.Fatalf("header %q", h)
 	}
 	if h[3] != "1.0|evil\\ver sion" {

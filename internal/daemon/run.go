@@ -14,16 +14,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/detect"
-	"github.com/authsec-ai/authsec-cli/internal/enforce"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/execguard"
-	"github.com/authsec-ai/authsec-cli/internal/link"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
-	"github.com/authsec-ai/authsec-cli/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/detect"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/execguard"
+	"github.com/authsec-ai/open-agent-runtime/internal/link"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
 // Options configures the daemon.
@@ -279,7 +279,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	m = NewMonitor(deps, write, llm)
 	write(events.Record{Type: events.Sensor, Note: "started (" + mode + "); enforcement " + enforcing + "; programs " + programs})
-	fmt.Fprintf(opt.Status, "authsec-cli daemon: %s mode, writing %s\nenforcement: %s\n", mode, opt.LogPath, enforcing)
+	fmt.Fprintf(opt.Status, "open-agent-runtime daemon: %s mode, writing %s\nenforcement: %s\n", mode, opt.LogPath, enforcing)
 
 	// Control socket.
 	calls := make(chan ctlCall)

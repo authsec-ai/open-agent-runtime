@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // Mode is what the kernel does with an exec that is not allowed.

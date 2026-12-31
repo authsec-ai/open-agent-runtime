@@ -1,5 +1,5 @@
-// Package catalogue is the fixed list of files authsec-cli reads, per tool and
-// operating system. Collectors find paths only through it, so `authsec-cli
+// Package catalogue is the fixed list of files open-agent-runtime reads, per tool and
+// operating system. Collectors find paths only through it, so `open-agent-runtime
 // catalogue` is a complete account of what a scan opens. Changing what is read
 // means changing this list and its Version.
 package catalogue
@@ -29,7 +29,7 @@ type Env struct {
 type Entry struct {
 	ID    string   // stable id collectors ask for
 	Tool  string   // tool id, e.g. claude-code
-	What  string   // what is taken from it, for `authsec-cli catalogue`
+	What  string   // what is taken from it, for `open-agent-runtime catalogue`
 	Scope string   // user, project, local, managed
 	Dir   bool     // a directory whose files are listed
 	OS    []string // empty: every OS

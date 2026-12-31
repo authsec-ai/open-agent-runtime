@@ -14,7 +14,7 @@ func TestAliasArgs(t *testing.T) {
 		{"/usr/local/bin/authsec-local", []string{"run", "--enrollment-token-file", "/tmp/t"}, []string{"collector", "run", "--enrollment-token-file", "/tmp/t"}},
 		{"authsec-local", []string{"status"}, []string{"collector", "status"}},
 		{"authsec-local", []string{"agents"}, []string{"agents"}},
-		{"authsec-cli", []string{"run", "--enforce"}, []string{"run", "--enforce"}},
+		{"open-agent-runtime", []string{"run", "--enforce"}, []string{"run", "--enforce"}},
 	}
 	for _, c := range cases {
 		if got := AliasArgs(c.argv0, c.in); !reflect.DeepEqual(got, c.want) {

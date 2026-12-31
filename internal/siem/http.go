@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // sourcetype is the Splunk sourcetype of every event.
-const sourcetype = "authsec:agentkit"
+const sourcetype = "authsec:open-agent-runtime"
 
 // hecPath is Splunk's HTTP Event Collector endpoint for JSON events.
 const hecPath = "/services/collector/event"
@@ -26,9 +26,9 @@ const hecPath = "/services/collector/event"
 // wire is a record as the webhook and Splunk receive it.
 type wire struct {
 	events.Record
-	Host     string   `json:"host,omitempty"`
-	AgentKit string   `json:"agentkit_version,omitempty"`
-	Tags     []string `json:"tags"`
+	Host    string   `json:"host,omitempty"`
+	Runtime string   `json:"runtime_version,omitempty"`
+	Tags    []string `json:"tags"`
 }
 
 // hecEvent is one Splunk HEC event.
@@ -115,7 +115,7 @@ func toWire(r events.Record, opt Options) wire {
 		r.Time = time.Now()
 	}
 	r.Time = r.Time.UTC().Truncate(time.Millisecond)
-	return wire{Record: r, Host: opt.Hostname, AgentKit: opt.Version, Tags: Tags(r)}
+	return wire{Record: r, Host: opt.Hostname, Runtime: opt.Version, Tags: Tags(r)}
 }
 
 func (t *httpT) send(ctx context.Context, batch []events.Record) (int, error) {

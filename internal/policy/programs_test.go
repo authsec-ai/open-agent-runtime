@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/access"
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/access"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 func TestPathGlobMatch(t *testing.T) {

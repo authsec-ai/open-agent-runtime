@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
 )
 
 // Hit is an action a policy would deny (or send to a person), with how often

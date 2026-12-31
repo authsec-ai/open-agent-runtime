@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
 const planted = "sk-ant-api03-PLANTEDsecretVALUEdoNOTleak0123456789"

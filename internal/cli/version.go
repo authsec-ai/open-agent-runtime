@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/catalogue"
+	"github.com/authsec-ai/open-agent-runtime/internal/catalogue"
 )
 
 func newVersionCmd() *cobra.Command {
@@ -15,7 +15,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the version",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) {
-			fmt.Fprintf(cmd.OutOrStdout(), "authsec-cli %s (%s) · catalogue %s · %s/%s · %s\n",
+			fmt.Fprintf(cmd.OutOrStdout(), "open-agent-runtime %s (%s) · catalogue %s · %s/%s · %s\n",
 				Version, Commit, catalogue.Version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		},
 	}

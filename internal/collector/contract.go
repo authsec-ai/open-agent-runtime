@@ -1,4 +1,4 @@
-// Package collector makes authsec-cli a TRD 2 Linux host collector
+// Package collector makes open-agent-runtime a TRD 2 Linux host collector
 // (authsec-local): it enrolls with a one-time token, sends what runs on the
 // machine through /api/iga/v2/agent-sync, and applies the signed runtime
 // policy the control plane publishes for it, reporting what it applied.

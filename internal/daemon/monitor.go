@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/detect"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
-	"github.com/authsec-ai/authsec-cli/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/detect"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
 // Deps are the monitor's view of the machine, injected for tests.
@@ -462,7 +462,7 @@ func (m *Monitor) decideNetwork(root, pid int, d events.Dst) {
 }
 
 // decideFile logs a file access the agent's policy does not allow. A
-// running agent cannot be confined after it started; `authsec-cli run
+// running agent cannot be confined after it started; `open-agent-runtime run
 // --enforce` confines files.
 func (m *Monitor) decideFile(root, pid int, path, access string) {
 	a := m.agents[root]
@@ -486,7 +486,7 @@ func (m *Monitor) decideFile(root, pid int, path, access string) {
 	}
 	m.out(events.Record{Time: m.deps.Now(), Type: events.Decision, Kind: "file", Action: dec.Action, Rule: dec.Rule,
 		Agent: a, PID: pid, Path: path, Access: access, Source: "daemon",
-		Note: "logged: a running agent's files are confined only by 'authsec-cli run --enforce'"})
+		Note: "logged: a running agent's files are confined only by 'open-agent-runtime run --enforce'"})
 }
 
 func (m *Monitor) network(root, pid int, ip net.IP, port int) {

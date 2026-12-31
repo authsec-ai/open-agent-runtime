@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
 )
 
 func TestSandboxRegistry(t *testing.T) {

@@ -26,7 +26,7 @@ func lockInstance(dir string) (func(), error) {
 	}
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("another authsec-cli daemon is running (%s is locked)", path)
+		return nil, fmt.Errorf("another open-agent-runtime daemon is running (%s is locked)", path)
 	}
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); f.Close() }, nil
 }

@@ -139,7 +139,7 @@ func (p *Policy) validate(l *lines) []Issue {
 		add(false, "kind", []any{"kind"}, "must be %q", Kind)
 	}
 	if !agentID.MatchString(p.Agent.ID) {
-		add(false, "agent.id", []any{"agent", "id"}, `must be an agent id such as "claude-code" (see 'authsec-cli agents --json'), or "*" for every agent without a policy`)
+		add(false, "agent.id", []any{"agent", "id"}, `must be an agent id such as "claude-code" (see 'open-agent-runtime agents --json'), or "*" for every agent without a policy`)
 	}
 	switch p.Mode {
 	case Monitor, Enforce:

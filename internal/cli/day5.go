@@ -13,12 +13,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/cloud"
-	"github.com/authsec-ai/authsec-cli/internal/detect"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
-	"github.com/authsec-ai/authsec-cli/internal/siem"
+	"github.com/authsec-ai/open-agent-runtime/internal/cloud"
+	"github.com/authsec-ai/open-agent-runtime/internal/detect"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/siem"
 )
 
 // --- detect ---
@@ -34,7 +34,7 @@ func newDetectCmd() *cobra.Command {
                      variables, ports, files or containers
   offensive_tool     a running agent started an attack tool (nmap, sqlmap, nuclei, ...)
 
-The daemon runs the same rules continuously (sudo authsec-cli daemon), adds
+The daemon runs the same rules continuously (sudo open-agent-runtime daemon), adds
 connection fan-out (scanning), logs detections and can quarantine the agent
 (--quarantine-threats). Exit code 1 when a high-severity detection is found.`,
 		Args: cobra.NoArgs,
@@ -116,7 +116,7 @@ connection fan-out (scanning), logs detections and can quarantine the agent
 				for _, r := range detect.Rules() {
 					rules = append(rules, ruleJSON{r.ID, r.Title, r.Severity, r.Description})
 				}
-				if err := enc.Encode(map[string]any{"schema": "authsec-cli.detect/v1", "detections": dets, "rules": rules}); err != nil {
+				if err := enc.Encode(map[string]any{"schema": "open-agent-runtime.detect/v1", "detections": dets, "rules": rules}); err != nil {
 					return err
 				}
 			} else if len(found) == 0 {
@@ -165,9 +165,9 @@ itself with 'daemon --siem'):
   syslog+udp://host:514  syslog+tcp://host:601  syslog+tls://host:6514   (CEF)
   webhook+https://host/path   (JSON batches; Bearer token from --token-env)
   splunk+https://host:8088    (Splunk HEC; token from --token-env)`,
-		Example: `  authsec-cli logs --since 1h
-  authsec-cli logs --type decision,detection --format cef
-  AUTHSEC_SIEM_TOKEN=... authsec-cli logs --siem splunk+https://splunk.example.com:8088 --since 24h`,
+		Example: `  open-agent-runtime logs --since 1h
+  open-agent-runtime logs --type decision,detection --format cef
+  AUTHSEC_SIEM_TOKEN=... open-agent-runtime logs --siem splunk+https://splunk.example.com:8088 --since 24h`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if logPath == "" {
@@ -330,7 +330,7 @@ agents (Azure).`,
 				if found == nil {
 					found = []cloud.Agent{}
 				}
-				return enc.Encode(map[string]any{"schema": "authsec-cli.cloud-agents/v1", "agents": found, "errors": es})
+				return enc.Encode(map[string]any{"schema": "open-agent-runtime.cloud-agents/v1", "agents": found, "errors": es})
 			}
 			fmt.Fprintf(w, "AI agents in the cloud: %d\n", len(found))
 			for _, a := range found {
@@ -395,7 +395,7 @@ func newCloudQuarantineCmd(envPath *string, release bool) *cobra.Command {
 		Use:   use,
 		Short: short,
 		Long: short + `.
-AGENT is an agent's id (ARN) or name from 'authsec-cli cloud agents'. Nothing
+AGENT is an agent's id (ARN) or name from 'open-agent-runtime cloud agents'. Nothing
 changes without --apply: the plan is printed first.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -420,7 +420,7 @@ changes without --apply: the plan is printed first.`,
 			case len(matches) == 1 && !byID && len(errs) > 0 && apply:
 				return usageErr("some cloud calls failed, so the name %q may not be unique: use the agent's id (ARN)", args[0])
 			case len(matches) == 0:
-				return usageErr("no AWS agent %q (see 'authsec-cli cloud agents'); Azure agents are governed by the console's access policies", args[0])
+				return usageErr("no AWS agent %q (see 'open-agent-runtime cloud agents'); Azure agents are governed by the console's access policies", args[0])
 			case len(matches) > 1:
 				return usageErr("%d AWS agents are named %q: use the id", len(matches), args[0])
 			}

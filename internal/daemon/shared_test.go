@@ -4,9 +4,9 @@ import (
 	"net"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
 // A desktop service calling Google Tasks is not an agent because Gemini is

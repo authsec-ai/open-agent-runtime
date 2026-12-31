@@ -14,11 +14,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/enforce"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
 )
 
 // SystemPolicyDir is where root-installed policies live; the daemon and
@@ -45,7 +45,7 @@ func newEnforceCmd() *cobra.Command {
 
   network   only the policy's destinations (nftables, per agent cgroup)
   commands  a denied program the agent starts is stopped at once
-  files     logged for running agents; confined with 'authsec-cli run --enforce'
+  files     logged for running agents; confined with 'open-agent-runtime run --enforce'
   Claude    a PreToolUse hook decides each tool call ('enforce claude install')
 
 Policies are read from /etc/authsec/policies (or ./policies), and reloaded when
@@ -71,7 +71,7 @@ func callDaemon(req control.Request) (control.Response, error) {
 	resp, err := control.Call(controlSocket(), req, 10*time.Second)
 	if err != nil {
 		if strings.Contains(err.Error(), "not running") {
-			return resp, &ExitError{Code: ExitIO, Err: fmt.Errorf("%v\nstart it with: sudo authsec-cli daemon --policies %s", err, enforcementDir())}
+			return resp, &ExitError{Code: ExitIO, Err: fmt.Errorf("%v\nstart it with: sudo open-agent-runtime daemon --policies %s", err, enforcementDir())}
 		}
 		return resp, &ExitError{Code: ExitSignal, Err: err}
 	}
@@ -124,7 +124,7 @@ func enforceStatus(w io.Writer) error {
 		fmt.Fprintf(w, "  %-24s pid %-8d %s\n", a.Name, a.PID, state)
 	}
 	if byConsole {
-		fmt.Fprintln(w, "\nconsole policies are changed in the AuthSec console; 'sudo authsec-cli disconnect' removes them")
+		fmt.Fprintln(w, "\nconsole policies are changed in the AuthSec console; 'sudo open-agent-runtime disconnect' removes them")
 		fmt.Fprintln(w, "('release' lifts only a quarantine, not a policy)")
 	}
 	if len(e.Programs) > 0 {
@@ -151,8 +151,8 @@ func newQuarantineCmd(release bool) *cobra.Command {
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
-		Example: "  sudo authsec-cli " + strings.Fields(use)[0] + " claude-code\n" +
-			"  sudo authsec-cli " + strings.Fields(use)[0] + " 4242",
+		Example: "  sudo open-agent-runtime " + strings.Fields(use)[0] + " claude-code\n" +
+			"  sudo open-agent-runtime " + strings.Fields(use)[0] + " 4242",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req := control.Request{Op: op}
@@ -174,7 +174,7 @@ func newQuarantineCmd(release bool) *cobra.Command {
 			_ = json.Unmarshal(resp.Data, &r)
 			fmt.Fprintf(cmd.OutOrStdout(), "quarantined %s (%d running instance(s))\n", args[0], r.Instances)
 			if req.Agent != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "new instances are quarantined as they start, until 'authsec-cli release "+args[0]+"'")
+				fmt.Fprintln(cmd.OutOrStdout(), "new instances are quarantined as they start, until 'open-agent-runtime release "+args[0]+"'")
 			}
 			return nil
 		},
@@ -201,7 +201,7 @@ func reportRelease(w io.Writer, target string, data []byte) error {
 	} else {
 		fmt.Fprintf(&b, "nothing released: %s is not quarantined", target)
 		if r.DidYouMean != "" {
-			fmt.Fprintf(&b, "\nagent ids are case-sensitive: did you mean %s? (sudo authsec-cli release %s)", r.DidYouMean, r.DidYouMean)
+			fmt.Fprintf(&b, "\nagent ids are case-sensitive: did you mean %s? (sudo open-agent-runtime release %s)", r.DidYouMean, r.DidYouMean)
 		}
 	}
 	for _, g := range r.EnforcedBy {
@@ -210,9 +210,9 @@ func reportRelease(w io.Writer, target string, data []byte) error {
 		case g.Forced:
 			line += " (run --enforce: stop that run)"
 		case fromConsole(g.PolicyFile):
-			line += " from the AuthSec console: change it there, or 'sudo authsec-cli disconnect' removes console policies"
+			line += " from the AuthSec console: change it there, or 'sudo open-agent-runtime disconnect' removes console policies"
 		case g.PolicyFile != "":
-			line += " (" + g.PolicyFile + ": set mode: monitor, then sudo authsec-cli enforce reload)"
+			line += " (" + g.PolicyFile + ": set mode: monitor, then sudo open-agent-runtime enforce reload)"
 		}
 		if r.NotQuarantined {
 			b.WriteString("\n" + line)
@@ -329,7 +329,7 @@ func newEnforceClaudeCmd() *cobra.Command {
 	}
 	for _, c := range []*cobra.Command{install, show} {
 		c.Flags().StringVar(&dir, "dir", "", "policy folder the hook reads (default /etc/authsec/policies, else ./policies made absolute)")
-		c.Flags().StringVar(&bin, "bin", "", "authsec-cli path the hook runs (default /usr/local/bin/authsec-cli if present, else this binary)")
+		c.Flags().StringVar(&bin, "bin", "", "open-agent-runtime path the hook runs (default /usr/local/bin/open-agent-runtime if present, else this binary)")
 	}
 	cmd.AddCommand(install, show, uninstall)
 	return cmd
@@ -397,7 +397,7 @@ func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	}
 	var hin enforce.HookInput
 	if err := json.NewDecoder(io.LimitReader(in, 4<<20)).Decode(&hin); err != nil {
-		fmt.Fprintln(errOut, "AuthSec hook: unreadable tool call; blocked")
+		fmt.Fprintln(errOut, "Open Agent Runtime hook: unreadable tool call; blocked")
 		return &ExitError{Code: 2, Err: errors.New("unreadable hook input")}
 	}
 	files, err := policy.LoadDir(dir)
@@ -406,7 +406,7 @@ func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	}
 	p, err := policy.NewSet(files).For("claude-code")
 	if err != nil {
-		fmt.Fprintf(errOut, "AuthSec: the claude-code policy has errors (%v); tool calls are blocked until it is fixed\n", err)
+		fmt.Fprintf(errOut, "Open Agent Runtime: the claude-code policy has errors (%v); tool calls are blocked until it is fixed\n", err)
 		return &ExitError{Code: 2, Err: err}
 	}
 	if p == nil {
@@ -459,13 +459,13 @@ func newRunCmd() *cobra.Command {
                        policy (needs openshell and --image with the agent inside).
                        The agent works on an uploaded copy of the project; when it
                        exits, its copy is downloaded and OpenShell's denials are in
-                       the AuthSec log. Credentials come from OpenShell providers
+                       the event log. Credentials come from OpenShell providers
                        (--provider), never from the command line
   --sandbox auto       openshell when --image is given and openshell is installed,
                        else landlock`,
-		Example: `  authsec-cli run --enforce -- claude
-  authsec-cli run --enforce --dry-run -- codex
-  authsec-cli run --enforce --sandbox openshell --image authsec/openshell-agents --provider my-codex -- codex`,
+		Example: `  open-agent-runtime run --enforce -- claude
+  open-agent-runtime run --enforce --dry-run -- codex
+  open-agent-runtime run --enforce --sandbox openshell --image authsec/openshell-agents --provider my-codex -- codex`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !enforceFlag {
@@ -575,14 +575,14 @@ func runEnforced(cmd *cobra.Command, args []string, o runOptions) error {
 	}
 	set, from, err := runPolicies(o.dir, consoleDir)
 	if err != nil {
-		return usageErr("policy folder %s: %v (run 'authsec-cli policy generate')", o.dir, err)
+		return usageErr("policy folder %s: %v (run 'open-agent-runtime policy generate')", o.dir, err)
 	}
 	if len(from) > 1 {
-		fmt.Fprintf(errOut, "authsec: policies from the console (%s) and %s; the console's win\n", from[0], o.dir)
+		fmt.Fprintf(errOut, "open-agent-runtime: policies from the console (%s) and %s; the console's win\n", from[0], o.dir)
 	}
 	p, err := set.For(id)
 	if err != nil {
-		return &ExitError{Code: ExitSignal, Err: fmt.Errorf("%s: %v; fix it first (authsec-cli policy check)", id, err)}
+		return &ExitError{Code: ExitSignal, Err: fmt.Errorf("%s: %v; fix it first (open-agent-runtime policy check)", id, err)}
 	}
 	if p == nil {
 		return usageErr("no policy for %s in %s and no default.yaml", id, o.dir)
@@ -618,16 +618,16 @@ func runEnforced(cmd *cobra.Command, args []string, o runOptions) error {
 	}
 
 	plan := enforce.PlanSandbox(&enforced, home, o.project, bin)
-	fmt.Fprintf(errOut, "authsec: running %s under the %s policy (%s), Landlock ABI %d\n", filepath.Base(bin), id, o.dir, enforce.LandlockABI())
-	fmt.Fprintf(errOut, "authsec:   project %s; writable: %s\n", o.project, strings.Join(shortPaths(plan.Sandbox.ReadWrite, home), ", "))
+	fmt.Fprintf(errOut, "open-agent-runtime: running %s under the %s policy (%s), Landlock ABI %d\n", filepath.Base(bin), id, o.dir, enforce.LandlockABI())
+	fmt.Fprintf(errOut, "open-agent-runtime:   project %s; writable: %s\n", o.project, strings.Join(shortPaths(plan.Sandbox.ReadWrite, home), ", "))
 	if plan.Sandbox.RestrictNet {
-		fmt.Fprintf(errOut, "authsec:   TCP connect only to ports %v\n", plan.Sandbox.ConnectPorts)
+		fmt.Fprintf(errOut, "open-agent-runtime:   TCP connect only to ports %v\n", plan.Sandbox.ConnectPorts)
 	}
 	for _, w := range plan.Warnings {
-		fmt.Fprintf(errOut, "authsec:   note: %s\n", w)
+		fmt.Fprintf(errOut, "open-agent-runtime:   note: %s\n", w)
 	}
 	for _, b := range plan.Blocking {
-		fmt.Fprintf(errOut, "authsec:   %s\n", b)
+		fmt.Fprintf(errOut, "open-agent-runtime:   %s\n", b)
 	}
 	if len(plan.Blocking) > 0 && !o.acceptUncovered {
 		return &ExitError{Code: ExitSignal, Err: errors.New("a credential store the policy denies would stay readable; narrow the allowed paths, or pass --accept-uncovered")}
@@ -646,7 +646,7 @@ func runEnforced(cmd *cobra.Command, args []string, o runOptions) error {
 		daemonUp = true
 	}
 	if enforced.Network.Default == policy.Deny && !daemonUp && !o.noDaemon {
-		return &ExitError{Code: ExitSignal, Err: errors.New("the daemon is not running, so only TCP ports would be limited (not host names, not UDP); start it (sudo authsec-cli daemon) or pass --no-daemon")}
+		return &ExitError{Code: ExitSignal, Err: errors.New("the daemon is not running, so only TCP ports would be limited (not host names, not UDP); start it (sudo open-agent-runtime daemon) or pass --no-daemon")}
 	}
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
@@ -720,7 +720,7 @@ func startConfined(cmd *cobra.Command, job confineJob, isolate string) error {
 		if isolate == "on" {
 			return ioErr(fmt.Errorf("isolation (a user and mount namespace) is not available: %w", err))
 		}
-		fmt.Fprintf(errOut, "authsec:   note: isolation is not available (%v); session sockets stay reachable\n", err)
+		fmt.Fprintf(errOut, "open-agent-runtime:   note: isolation is not available (%v); session sockets stay reachable\n", err)
 		return confine(errOut, job, false)
 	}
 	err = c.Wait()
@@ -737,7 +737,7 @@ func newConfineCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var job confineJob
 			if err := json.Unmarshal([]byte(os.Getenv(confineEnv)), &job); err != nil {
-				return usageErr("__confine is started by 'authsec-cli run --enforce'")
+				return usageErr("__confine is started by 'open-agent-runtime run --enforce'")
 			}
 			return confine(cmd.ErrOrStderr(), job, true)
 		},
@@ -753,23 +753,23 @@ func confine(errOut io.Writer, job confineJob, inNamespace bool) error {
 		case err != nil && job.Isolate == "on":
 			return ioErr(fmt.Errorf("could not hide session sockets: %w", err))
 		case err != nil:
-			fmt.Fprintf(errOut, "authsec:   note: session sockets stay reachable (%v).\n", err)
-			fmt.Fprintf(errOut, "authsec:   On Ubuntu 24.04+ allow user namespaces for authsec-cli; see docs/notes/enforcement-formats.md.\n")
+			fmt.Fprintf(errOut, "open-agent-runtime:   note: session sockets stay reachable (%v).\n", err)
+			fmt.Fprintf(errOut, "open-agent-runtime:   On Ubuntu 24.04+ allow user namespaces for open-agent-runtime; see docs/notes/enforcement-formats.md.\n")
 		default:
-			fmt.Fprintf(errOut, "authsec:   hidden: %s\n", strings.Join(hidden, ", "))
+			fmt.Fprintf(errOut, "open-agent-runtime:   hidden: %s\n", strings.Join(hidden, ", "))
 		}
 	} else if len(job.Hide) > 0 {
 		var paths []string
 		for _, h := range job.Hide {
 			paths = append(paths, h.Path)
 		}
-		fmt.Fprintf(errOut, "authsec:   note: not isolated: reachable session sockets: %s\n", strings.Join(paths, ", "))
+		fmt.Fprintf(errOut, "open-agent-runtime:   note: not isolated: reachable session sockets: %s\n", strings.Join(paths, ", "))
 	}
 	if job.Register {
 		if _, err := control.Call(controlSocket(), control.Request{Op: control.OpEnforcePID, PID: os.Getpid(), Agent: job.Agent}, 3*time.Second); err != nil {
 			return ioErr(fmt.Errorf("the daemon did not take the agent under host rules: %w", err))
 		}
-		fmt.Fprintf(errOut, "authsec:   destinations limited to the policy's hosts by the daemon\n")
+		fmt.Fprintf(errOut, "open-agent-runtime:   destinations limited to the policy's hosts by the daemon\n")
 	}
 	a, err := job.Sandbox.ExecConfined(job.Bin, job.Args, job.Env)
 	_ = a

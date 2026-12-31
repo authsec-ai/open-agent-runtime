@@ -19,7 +19,7 @@ import (
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// Config is what `authsec-cli connect` saves.
+// Config is what `open-agent-runtime connect` saves.
 type Config struct {
 	// URL is the control plane's API base, e.g. https://api.authsec.ai.
 	URL         string `json:"url"`

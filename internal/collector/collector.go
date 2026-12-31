@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/control"
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/link"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/link"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 )
 
 // Options configures a running collector.
@@ -263,7 +263,7 @@ func (c *Collector) syncOnce(ctx context.Context) error {
 			return fmt.Errorf("the server holds another collector_epoch or sequence for this collector: an administrator must authorize epoch %s (POST /api/iga/v2/collectors/%s/epoch): %w", c.st.Epoch, c.st.CollectorID, err)
 		case 426:
 			c.stopped = true
-			return fmt.Errorf("the server no longer accepts schema %s: upgrade authsec-cli: %w", SchemaVersion, err)
+			return fmt.Errorf("the server no longer accepts schema %s: upgrade open-agent-runtime: %w", SchemaVersion, err)
 		case 422:
 			// A batch the server cannot accept is dropped, not retried forever.
 			c.note("batch refused: " + err.Error())
@@ -300,7 +300,7 @@ func (c *Collector) syncOnce(ctx context.Context) error {
 func capabilities(version string) (json.RawMessage, string) {
 	caps := map[string]any{
 		"observation_fields": []string{"source"},
-		"collector":          "authsec-cli",
+		"collector":          "open-agent-runtime",
 		"version":            version,
 		"policy_format":      PolicyFormat,
 		"controls":           []string{"egress", "exec", "filesystem"},

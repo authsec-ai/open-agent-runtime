@@ -3,7 +3,7 @@ package rules
 import (
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
 )
 
 func TestBroadAndShell(t *testing.T) {

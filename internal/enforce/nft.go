@@ -32,7 +32,7 @@ type Elem struct {
 
 func (e Elem) anyPort() bool { return e.PortLo == 0 && e.PortHi == 65535 }
 
-// TableName is the nftables table authsec-cli owns.
+// TableName is the nftables table open-agent-runtime owns.
 const TableName = "authsec"
 
 // Script renders the whole table. It is applied in one nft transaction that

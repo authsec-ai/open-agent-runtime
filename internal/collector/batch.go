@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/proc"
-	"github.com/authsec-ai/authsec-cli/internal/recognise"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
+	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
 )
 
 // instance is one running agent as the collector reports it.
@@ -28,7 +28,7 @@ type instance struct {
 // attribute: the server classifies on its own.
 func objectFor(a events.Agent, p *proc.Process) Object {
 	native := map[string]any{"pid": a.PID}
-	attrs := map[string]any{"agent_id": a.ID, "agent_name": a.Name, "recognised_by": "authsec-cli"}
+	attrs := map[string]any{"agent_id": a.ID, "agent_name": a.Name, "recognised_by": "open-agent-runtime"}
 	if a.Confidence != "" {
 		attrs["confidence"] = a.Confidence
 	}
@@ -94,7 +94,7 @@ func systemdUnit(pid int) string {
 // record has no counterpart there (sensor notes; detections, which are the
 // ITDR subsystem's; allow decisions, which repeat the activity record).
 func observationFor(r events.Record, ref string) (Observation, bool) {
-	ob := Observation{SubjectRef: ref, ObservedAt: r.Time.UTC().Format(time.RFC3339), Outcome: "success", Source: "authsec-cli"}
+	ob := Observation{SubjectRef: ref, ObservedAt: r.Time.UTC().Format(time.RFC3339), Outcome: "success", Source: "open-agent-runtime"}
 	rt := map[string]any{}
 	if r.PID != 0 {
 		rt["pid"] = r.PID

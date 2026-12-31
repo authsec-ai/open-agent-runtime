@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/authsec-ai/authsec-cli/internal/catalogue"
-	"github.com/authsec-ai/authsec-cli/internal/finding"
-	"github.com/authsec-ai/authsec-cli/internal/fsread"
-	"github.com/authsec-ai/authsec-cli/internal/parse"
+	"github.com/authsec-ai/open-agent-runtime/internal/catalogue"
+	"github.com/authsec-ai/open-agent-runtime/internal/finding"
+	"github.com/authsec-ai/open-agent-runtime/internal/fsread"
+	"github.com/authsec-ai/open-agent-runtime/internal/parse"
 )
 
 // Env is what a scan runs against.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/authsec-ai/authsec-cli/internal/events"
-	"github.com/authsec-ai/authsec-cli/internal/policy"
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 const codexConsoleEnforce = `apiVersion: authsec.ai/v1
