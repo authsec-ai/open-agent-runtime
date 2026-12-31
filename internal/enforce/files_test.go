@@ -3,9 +3,12 @@
 package enforce
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,8 +16,26 @@ import (
 	"github.com/authsec-ai/open-agent-runtime/internal/fileguard"
 )
 
+// identOf is what the guard would say of a file: the same wherever it moves.
+func identOf(path string) (fileguard.Ident, bool) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fileguard.Ident{}, false
+	}
+	return fileguard.Ident{Dev: 1, Ino: uint64(st.Sys().(*syscall.Stat_t).Ino)}, true
+}
+
+// denied reports whether any list denies this identity.
+func (f *fakeFiles) denied(id fileguard.Ident) bool {
+	for _, r := range f.rules {
+		if r[fileguard.Key{Ident: id}]&fileguard.Deny != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 type fakeFiles struct {
-	ino    uint64
 	idOf   map[string]fileguard.Ident
 	rules  map[uint32]map[fileguard.Key]fileguard.Rule
 	agents map[uint64]fileSetting
@@ -23,15 +44,13 @@ type fakeFiles struct {
 func (f *fakeFiles) Identify(paths []string) (map[string]fileguard.Ident, map[string]error) {
 	out, errs := map[string]fileguard.Ident{}, map[string]error{}
 	for _, p := range paths {
-		if _, err := os.Lstat(p); err != nil {
-			errs[p] = err
+		id, ok := identOf(p)
+		if !ok {
+			delete(f.idOf, p)
+			errs[p] = os.ErrNotExist
 			continue
 		}
-		if _, ok := f.idOf[p]; !ok {
-			f.ino++
-			f.idOf[p] = fileguard.Ident{Dev: 1, Ino: f.ino}
-		}
-		out[p] = f.idOf[p]
+		f.idOf[p], out[p] = id, id
 	}
 	return out, errs
 }
@@ -175,6 +194,121 @@ func TestFileRules(t *testing.T) {
 	}
 	if r := env.g.rule(t, h("work")); r != fileguard.ReadWrite {
 		t.Errorf("the project's rule after a restart: %d", r)
+	}
+}
+
+// A denied file or folder stays denied, wherever it goes, while it exists.
+func TestDeniedStaysDeniedWhenMoved(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	h := func(p string) string { return filepath.Join(env.home, p) }
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ident := func(p string) fileguard.Ident {
+		t.Helper()
+		id, ok := identOf(h(p))
+		if !ok {
+			t.Fatalf("no %s", p)
+		}
+		return id
+	}
+	must(os.MkdirAll(h("work/conf"), 0o755))
+	must(os.MkdirAll(h("work/a/private"), 0o755))
+	must(os.WriteFile(h("work/conf/key"), []byte("k"), 0o600))
+	doc := filesDoc("enforce", "enforce", "  deny: ['{project}/conf/key', '{project}/a/private']\n")
+	env.run(t, doc)
+	key, dir := ident("work/conf/key"), ident("work/a/private")
+
+	must(os.Rename(h("work/conf"), h("work/moved")))
+	must(os.Rename(h("work/a"), h("work/b")))
+	env.sync(t)
+	env.sync(t)
+	if !env.g.denied(key) || !env.g.denied(dir) {
+		t.Fatalf("moved: file denied %t, folder denied %t", env.g.denied(key), env.g.denied(dir))
+	}
+	// Also for an agent started after the first one ended.
+	env.e.AgentStopped(200)
+	env.sync(t)
+	env.e.AgentStarted(events.Agent{ID: "codex", PID: 201, User: "u"}, 0)
+	env.sync(t)
+	if !env.g.denied(key) || !env.g.denied(dir) {
+		t.Fatal("moved: not denied to the next agent")
+	}
+	// A policy that no longer denies the paths gives them back.
+	env.e.SetPolicies(setOf(t, filesDoc("enforce", "enforce", "  deny: ['{home}/.ssh']\n")))
+	env.sync(t)
+	if env.g.denied(key) || env.g.denied(dir) {
+		t.Fatal("still denied without the rule")
+	}
+	env.e.SetPolicies(setOf(t, doc))
+	env.sync(t)
+	// Once deleted, its number may go to any file: the rule goes with it.
+	must(os.Remove(h("work/moved/key")))
+	must(os.Remove(h("work/b/private")))
+	env.sync(t)
+	if env.g.denied(key) {
+		t.Fatal("deleted: still denied")
+	}
+	// The guard is Linux only, and elsewhere an open folder that was removed
+	// does not say so.
+	if runtime.GOOS == "linux" && (env.g.denied(dir) || len(env.e.files.kept) != 0) {
+		t.Fatalf("deleted: folder denied %t, %d still held", env.g.denied(dir), len(env.e.files.kept))
+	}
+}
+
+// A file saved by writing another over it is not held on to; another hard link
+// to a denied file keeps it denied.
+func TestDeniedReplacedAndLinked(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	h := func(p string) string { return filepath.Join(env.home, p) }
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(h("work/.env"), []byte("one"), 0o600))
+	env.run(t, filesDoc("enforce", "enforce", "  deny: ['{project}/.env']\n"))
+	first, _ := identOf(h("work/.env"))
+	must(os.WriteFile(h("work/tmp"), []byte("two"), 0o600))
+	must(os.Rename(h("work/tmp"), h("work/.env")))
+	env.sync(t)
+	second, _ := identOf(h("work/.env"))
+	if env.g.denied(first) || !env.g.denied(second) || len(env.e.files.kept) != 1 {
+		t.Fatalf("replaced: old %t, new %t, held %d", env.g.denied(first), env.g.denied(second), len(env.e.files.kept))
+	}
+	must(os.Link(h("work/.env"), h("work/copy")))
+	must(os.Remove(h("work/.env")))
+	env.sync(t)
+	if !env.g.denied(second) {
+		t.Fatal("the file is still there under another name")
+	}
+}
+
+// What one denied path can hold is bounded; the first stay held.
+func TestDeniedKeptIsBounded(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	env.run(t, filesDoc("enforce", "enforce", "  deny: ['{project}/.env']\n"))
+	name := filepath.Join(env.home, "work/.env")
+	var first fileguard.Ident
+	for i := 0; i < keptPerPath+3; i++ {
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env.sync(t)
+		if i == 0 {
+			first, _ = identOf(name)
+		}
+		if err := os.Rename(name, fmt.Sprintf("%s.%d", name, i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.sync(t)
+	if len(env.e.files.kept) != keptPerPath || !env.g.denied(first) {
+		t.Errorf("%d held, first denied %t", len(env.e.files.kept), env.g.denied(first))
 	}
 }
 

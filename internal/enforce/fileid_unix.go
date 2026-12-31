@@ -3,6 +3,7 @@
 package enforce
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,17 @@ func fileID(st os.FileInfo) string {
 		return fmt.Sprintf("%d:%d", s.Dev, s.Ino)
 	}
 	return ""
+}
+
+// deleted reports whether an open file has no name left (or, on a network
+// filesystem, is no longer there).
+func deleted(f *os.File) bool {
+	st, err := f.Stat()
+	if err != nil {
+		return errors.Is(err, syscall.ESTALE)
+	}
+	s, ok := st.Sys().(*syscall.Stat_t)
+	return ok && s.Nlink == 0
 }
 
 // rootOnly reports whether only root can have made this directory entry: it

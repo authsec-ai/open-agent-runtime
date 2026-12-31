@@ -557,7 +557,11 @@ filesystem:
 
 It covers opening, making, deleting, renaming, linking and changing files, and
 everything the agent starts. A file is judged by where it is on disk, so links,
-renames and mounts made by the agent do not help it.
+renames and mounts made by the agent do not help it. A denied file or folder
+that the service has seen stays denied while it exists, also when it is moved
+away from the listed path. The service keeps it open for this, so a filesystem
+holding a denied path cannot be unmounted while the service runs (`umount -l`
+still works).
 
 - It needs the BPF LSM, as `programs` does, and Linux 5.17 or later.
 - `{project}` is the git project, or else the folder, the agent was in when the
@@ -568,6 +572,8 @@ renames and mounts made by the agent do not help it.
 
 It does not cover:
 
+- a denied file that was moved away from its path before the service (re)started
+  and saw it;
 - files the agent already had open, and connecting to UNIX sockets such as
   Docker's (start the agent with `run --enforce` for those);
 - a denied path whose parent folder does not exist yet, for the few seconds

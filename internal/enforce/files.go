@@ -54,6 +54,15 @@ type fileState struct {
 	applied  map[uint64]fileSetting
 	contexts map[int]savedContext // by top pid; persisted
 	quiet    map[string]time.Time
+	kept     map[string]*keptFile // by denied path and fileID
+}
+
+// keptFile is what a denied path led to, held open: while it is, no other
+// file can get its number.
+type keptFile struct {
+	from  string // the denied path, as the list names it
+	f     *os.File
+	ident fileguard.Ident
 }
 
 type savedContext struct {
@@ -75,7 +84,8 @@ type fileList struct {
 	seen    string // what the paths led to when the rules were made
 	rules   int
 	leftOut []string
-	broken  bool // the rules are not all in place
+	broken  bool   // the rules are not all in place
+	kept    string // the kept files the rules were made with
 }
 
 // filePath is a path a policy, or an agent's need to run, names.
@@ -86,7 +96,8 @@ type filePath struct {
 
 func newFileState() *fileState {
 	return &fileState{lists: map[string]*fileList{}, bySlot: map[uint32]*fileList{}, nextSlot: 1,
-		applied: map[uint64]fileSetting{}, contexts: map[int]savedContext{}, quiet: map[string]time.Time{}}
+		applied: map[uint64]fileSetting{}, contexts: map[int]savedContext{}, quiet: map[string]time.Time{},
+		kept: map[string]*keptFile{}}
 }
 
 func (e *Engine) filesOn() bool {
@@ -419,7 +430,7 @@ func (e *Engine) fileListFor(p *policy.Policy, home string, c FileContext, mount
 		}
 		l.leftOut = leftOut
 	}
-	if seen != l.seen || l.broken {
+	if _, kept := e.keptFor(l); seen != l.seen || kept != l.kept || l.broken {
 		e.setFileRules(l, rules)
 		l.seen = seen
 	}
@@ -458,6 +469,18 @@ func (e *Engine) setFileRules(l *fileList, rules map[place]fileguard.Rule) {
 			errs = append(errs, fmt.Errorf("%s is denied but could not be identified", at.path))
 		}
 	}
+	// A denied file or folder stays denied by identity while it exists, also
+	// when its path no longer leads to it (a folder above it was renamed).
+	for _, p := range l.paths {
+		if p.rule == fileguard.Deny {
+			e.keep(p.path, ids)
+		}
+	}
+	kept, seen := e.keptFor(l)
+	for _, id := range kept {
+		out[fileguard.Key{Ident: id}] |= fileguard.Deny
+	}
+	l.kept = seen
 	errs = append(errs, e.cfg.FileGuard.SetRules(l.slot, out))
 	l.rules = len(out)
 	err := errors.Join(errs...)
@@ -466,12 +489,80 @@ func (e *Engine) setFileRules(l *fileList, rules map[place]fileguard.Rule) {
 	}
 }
 
+// keptPerPath bounds what one denied path holds. The first ones stay: a path
+// an agent can lead elsewhere time after time does not push them out.
+const keptPerPath = 64
+
+// keep holds on to what a denied path leads to now.
+func (e *Engine) keep(from string, ids map[string]fileguard.Ident) {
+	at, err := locate(from, false, nil)
+	if err != nil || !at.exists {
+		return
+	}
+	id, known := ids[at.path]
+	key := from + "\x00" + at.id
+	if !known || e.files.kept[key] != nil {
+		return
+	}
+	n := 0
+	for _, k := range e.files.kept {
+		if k.from == from {
+			n++
+		}
+	}
+	if n >= keptPerPath {
+		e.sayPrograms("files\x00"+from, "kept", "files: "+from+" led to "+strconv.Itoa(n)+" files or folders; further ones are denied only at the path")
+		return
+	}
+	f, err := openKept(at.path)
+	if err != nil {
+		e.fail("files: %s is denied but cannot be kept track of: %v", from, err)
+		return
+	}
+	if st, err := f.Stat(); err != nil || fileID(st) != at.id {
+		f.Close() // replaced just now: the next look finds the new one
+		return
+	}
+	e.files.kept[key] = &keptFile{from: from, f: f, ident: id}
+}
+
+// dropDeleted lets go of what was deleted: there is nothing left to deny.
+func (e *Engine) dropDeleted() {
+	for key, k := range e.files.kept {
+		if deleted(k.f) {
+			k.f.Close()
+			delete(e.files.kept, key)
+		}
+	}
+}
+
+// keptFor lists what was kept of a list's denied paths. The second result
+// changes when the first does.
+func (e *Engine) keptFor(l *fileList) ([]fileguard.Ident, string) {
+	denied := map[string]bool{}
+	for _, p := range l.paths {
+		if p.rule == fileguard.Deny {
+			denied[p.path] = true
+		}
+	}
+	var ids []fileguard.Ident
+	var keys []string
+	for key, k := range e.files.kept {
+		if denied[k.from] {
+			ids, keys = append(ids, k.ident), append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return ids, strings.Join(keys, "\n")
+}
+
 // syncFiles gives the guard what each group's agent may use.
 func (e *Engine) syncFiles() {
 	if !e.filesOn() {
 		return
 	}
 	fs := e.files
+	e.dropDeleted()
 	want := map[uint64]fileSetting{}
 	used := map[uint32]bool{}
 	var mounts []string
