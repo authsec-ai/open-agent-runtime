@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/authsec-ai/open-agent-runtime/internal/detect"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
@@ -320,5 +322,28 @@ func TestAttackAgentWhenPolling(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("logged %d times", n)
+	}
+}
+
+// An editor is an agent only while it talks to an LLM, and what a person runs
+// in its terminal is never the editor's.
+func TestEditorTerminalWhenPolling(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = func(r events.Record) { t.Errorf("reported: %+v", r) }
+	h.add(50, 1, "code", "/usr/share/code/code", "/usr/share/code/code")
+	h.add(51, 50, "code", "/usr/share/code/code", "/usr/share/code/code", "--type=utility")
+	h.snap.Conns = []proc.Conn{{PID: 51, RemoteIP: net.ParseIP("160.79.104.10"), RemotePort: 443}}
+	h.m.Seed(h.snap)
+	if a := h.m.agents[50]; a == nil || !isEditor(a.Name) {
+		t.Fatalf("agents: %v", h.m.agents)
+	}
+	h.add(60, 50, "bash", "/usr/bin/bash", "bash")
+	h.add(61, 60, "nmap", "/usr/bin/nmap", "nmap", "10.0.0.1")
+	h.m.Reconcile(h.snap, true)
+	h.snap.Conns = nil
+	h.m.Reconcile(h.snap, true)
+	h.m.Reconcile(h.snap, true)
+	if h.m.member[60] != 0 || h.m.member[61] != 0 {
+		t.Errorf("members: %v", h.m.member)
 	}
 }

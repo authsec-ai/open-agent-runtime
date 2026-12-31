@@ -92,6 +92,7 @@ type Monitor struct {
 	llmExp  map[string]time.Time // ip -> when an address learnt from DNS is forgotten
 	dns     map[string]dnsEntry
 	agents  map[int]*events.Agent // agent top pid -> agent
+	found   map[int]bool          // agent top pids a detection found, which scans do not recognise
 	kernel  map[int]bool          // agent top pids tracked in the kernel
 	member  map[int]int           // pid -> agent top pid
 	checked map[int]time.Time
@@ -133,7 +134,7 @@ func NewMonitor(deps Deps, out func(events.Record), llm map[string]string) *Moni
 		seed[k] = v
 	}
 	m := &Monitor{deps: deps, out: out, llm: llm, llmSeed: seed, llmExp: map[string]time.Time{}, dns: map[string]dnsEntry{},
-		agents: map[int]*events.Agent{}, kernel: map[int]bool{}, member: map[int]int{},
+		agents: map[int]*events.Agent{}, found: map[int]bool{}, kernel: map[int]bool{}, member: map[int]int{},
 		checked: map[int]time.Time{}, seen: map[string]time.Time{}}
 	if deps.Detect {
 		m.fanout = detect.NewFanOut(detect.DefaultFanOutWindow, detect.DefaultFanOutThreshold)
@@ -226,9 +227,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 			m.stop(pid, a)
 		}
 	}
-	recognised := map[int]bool{}
 	for _, a := range outerFirst(recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}), snap) {
-		recognised[a.PID] = true
 		if _, ok := m.agents[a.PID]; !ok {
 			m.start(a, "found by process scan")
 			continue
@@ -245,7 +244,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 		}
 	}
 	if polling {
-		m.adoptStarted(snap, recognised)
+		m.adoptStarted(snap)
 		for _, c := range snap.Conns {
 			if root, ok := m.member[c.PID]; ok && !c.Listen && c.RemoteIP != nil {
 				m.network(root, c.PID, c.RemoteIP, c.RemotePort)
@@ -279,10 +278,13 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 	}
 }
 
-// adoptStarted follows what the agents that were not recognised by name (those
-// a detection found) have started since the last scan. A program belongs to the
+// adoptStarted follows what the agents a detection found have started since the
+// last scan; the others' children come with the scan. A program belongs to the
 // nearest agent above it.
-func (m *Monitor) adoptStarted(snap *proc.Snapshot, recognised map[int]bool) {
+func (m *Monitor) adoptStarted(snap *proc.Snapshot) {
+	if len(m.found) == 0 {
+		return
+	}
 	joined := map[int]int{}
 	for pid := range snap.Procs {
 		if _, ok := m.member[pid]; ok {
@@ -290,7 +292,7 @@ func (m *Monitor) adoptStarted(snap *proc.Snapshot, recognised map[int]bool) {
 		}
 		for _, up := range snap.Ancestors(pid) {
 			if root, ok := m.member[up.PID]; ok {
-				if m.agents[root] != nil && !recognised[root] {
+				if m.found[root] {
 					joined[pid] = root
 				}
 				break
@@ -476,6 +478,9 @@ func (m *Monitor) start(a recognise.Agent, note string) {
 	parent := m.startedBy(a.PID)
 	m.agents[a.PID] = ref
 	m.member[a.PID] = a.PID
+	if note == foundByDetection {
+		m.found[a.PID] = true
+	}
 	// Tracking every editor process's file opens would log all editing.
 	editor := isEditor(a.Name)
 	if m.deps.Track != nil && !editor {
@@ -511,6 +516,7 @@ func (m *Monitor) startedBy(pid int) int {
 
 func (m *Monitor) stop(pid int, a *events.Agent) {
 	delete(m.agents, pid)
+	delete(m.found, pid)
 	delete(m.member, pid)
 	if m.kernel[pid] && m.deps.Untrack != nil {
 		m.deps.Untrack(pid)
