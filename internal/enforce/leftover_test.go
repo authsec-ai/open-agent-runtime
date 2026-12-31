@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
 
 // leftBehind starts goose with a child, lets goose exit and restarts the
@@ -249,9 +250,17 @@ network: {default: allow}
 		end(start(m, t))
 		heldBy(t, "removed before it broke", start(m, t, broken), 10, "")
 
+		// The same without a restart, with a file that does not parse and may be
+		// anybody's policy.
+		m = newMachine(t)
+		e := start(m, t, gooseEnforce)
+		e.SetPolicies(setOf(t))
+		e.SetPolicies(policy.NewSet([]*policy.File{{Path: "notes.yaml", Issues: []policy.Issue{{Message: "x"}}}}))
+		heldBy(t, "removed, then another file broke", e, 10, "")
+
 		// A release lifts a quarantine of an agent that is only watched.
 		m = newMachine(t)
-		e := start(m, t, monitor)
+		e = start(m, t, monitor)
 		if _, err := e.Quarantine("goose", 0); err != nil {
 			t.Fatal(err)
 		}
@@ -268,11 +277,13 @@ network: {default: allow}
 func TestSavedPolicyIsWhole(t *testing.T) {
 	m := newMachine(t)
 	doc := gooseEnforce + `filesystem: {read_write: ["{project}"], read_only: ["{home}/x"], deny: ["{home}/.ssh"]}
-commands: {default: deny, allow: ["git *"], ask: ["git push*"], deny: ["sudo *"]}
+commands: {default: deny, allow: ["git *", "\nrm *"], ask: ["git push*"], deny: ["sudo *"]}
 programs: {mode: rehearse, allow: ["/usr/bin/**"]}
 mcp_servers: {default: deny, allow: [github]}
 `
 	want := m.daemon(t, doc).Policy("goose")
+	// A daemon that cannot list the policies keeps what is saved.
+	NewEngine(EngineConfig{Cgroups: m.cg, Firewall: &fakeFW{}, StatePath: m.state}).Tick()
 	if got := m.daemon(t, strings.Replace(doc, "mode: enforce", "mode: x", 1)).Policy("goose"); got == nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

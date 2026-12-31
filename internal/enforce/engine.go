@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
@@ -245,16 +243,16 @@ func (e *Engine) SetPolicies(s policy.Set) {
 }
 
 // keepPolicies prepares what the state file holds of the usable policies. One
-// that was removed is left out: a later daemon must not bring it back.
+// that was removed is forgotten: a broken file must not bring it back.
 func (e *Engine) keepPolicies() {
 	e.keptPolicies = map[string]savedPolicy{}
 	for id, p := range e.lastGood {
 		if _, err := e.set.For(id); err == nil && !e.set.Has(id) {
+			delete(e.lastGood, id)
+			delete(e.lastGoodPath, id)
 			continue
 		}
-		if b, err := yaml.Marshal(p); err == nil {
-			e.keptPolicies[id] = savedPolicy{Path: e.lastGoodPath[id], YAML: string(b)}
-		}
+		e.keptPolicies[id] = savedPolicy{Path: e.lastGoodPath[id], YAML: p.Source()}
 	}
 }
 
@@ -1315,6 +1313,7 @@ func (e *Engine) loadState() []savedGroup {
 				e.prog.rehearsals[id] = r
 			}
 		}
+		e.keptPolicies = s.Policies // as they are, until the policies are read
 		for id, k := range s.Policies {
 			if p, issues := policy.Parse([]byte(k.YAML)); p != nil && (&policy.File{Policy: p, Issues: issues}).OK() && p.Agent.ID == id {
 				e.lastGood[id], e.lastGoodPath[id] = p, k.Path
