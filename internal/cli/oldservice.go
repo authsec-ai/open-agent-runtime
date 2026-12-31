@@ -57,11 +57,7 @@ func (s *oldService) replace(w io.Writer, keepDir string, systemctl func(...stri
 	if err := moveFile(s.path, kept); err != nil {
 		return errors.Join(err, systemctl("enable", "--now", oldUnitName))
 	}
-	err := systemctl("daemon-reload")
-	if err == nil {
-		err = systemctl("enable", "--now", unitName)
-	}
-	if err != nil {
+	if err := startService(systemctl); err != nil {
 		_ = systemctl("disable", "--now", unitName)
 		_ = os.Remove(filepath.Join(filepath.Dir(s.path), unitName))
 		if back := errors.Join(moveFile(kept, s.path), systemctl("daemon-reload"), systemctl("enable", "--now", oldUnitName)); back != nil {

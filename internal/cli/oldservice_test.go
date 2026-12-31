@@ -55,7 +55,7 @@ func TestOldServiceIsReplaced(t *testing.T) {
 		err := s.replace(&out, keep, func(args ...string) error {
 			c := strings.Join(args, " ")
 			calls = append(calls, c)
-			if broken && c == "enable --now "+unitName {
+			if broken && c == "restart "+unitName {
 				return errors.New("did not start")
 			}
 			return nil
@@ -64,7 +64,7 @@ func TestOldServiceIsReplaced(t *testing.T) {
 		_, newThere := os.Stat(unitFile)
 		got := strings.Join(calls, "; ")
 		// One daemon at a time: the old one stops before the new one starts.
-		if want := "disable --now " + oldUnitName + "; daemon-reload; enable --now " + unitName; !strings.HasPrefix(got, want) {
+		if want := "disable --now " + oldUnitName + "; daemon-reload; enable " + unitName + "; restart " + unitName; !strings.HasPrefix(got, want) {
 			t.Errorf("broken=%v: calls %s", broken, got)
 		}
 		if !broken {
@@ -80,6 +80,20 @@ func TestOldServiceIsReplaced(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), oldUnitName+" runs again") || oldThere != nil || newThere == nil || !strings.HasSuffix(got, "enable --now "+oldUnitName) {
 			t.Errorf("err %v, old unit %v, new unit %v, calls %s", err, oldThere, newThere, got)
 		}
+	}
+}
+
+// 'enable --now' leaves a running service as it is, with its old options.
+func TestInstallRestartsTheService(t *testing.T) {
+	var calls []string
+	if err := startService(func(args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(calls, "; "), "daemon-reload; enable "+unitName+"; restart "+unitName; got != want {
+		t.Errorf("calls %q, want %q", got, want)
 	}
 }
 
