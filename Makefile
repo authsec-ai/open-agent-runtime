@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS := -s -w -X github.com/authsec-ai/open-agent-runtime/internal/cli.Version=$(VERSION) -X github.com/authsec-ai/open-agent-runtime/internal/cli.Commit=$(COMMIT)
 
-.PHONY: build test vet lint golden cross release collector-image clean bpf ebpf-test execguard-test fileguard-test
+.PHONY: build test vet lint golden cross release collector-image clean bpf ebpf-test execguard-test fileguard-test tlstap-test
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/open-agent-runtime ./cmd/open-agent-runtime
@@ -43,6 +43,10 @@ execguard-test:
 fileguard-test: build
 	sudo sh -c 'cd internal/fileguard && $(shell go env GOROOT)/bin/go test -run Kernel -v .'
 	sudo scripts/fileguard-smoke.sh bin/open-agent-runtime
+
+# Tool calls read from a real agent's TLS, on a Linux test machine or VM as root.
+tlstap-test: build
+	sudo scripts/tlstap-smoke.sh bin/open-agent-runtime
 
 # The release targets build from any host (no cgo).
 cross:

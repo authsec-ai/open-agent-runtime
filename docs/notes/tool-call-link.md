@@ -9,11 +9,11 @@ tool_request  the model asked for the tool Bash (call toolu_01A)
 process       curl https://example.com  <- tool call Bash toolu_01A (likely)
 ```
 
-**Status: the kernel side has not run on a kernel yet.** `bpf/tls.c` has only
-been syntax-checked, its object files are not committed, and no uprobe has
-been attached. Run `make bpf`, build, and test on a Linux machine before
-relying on it. Without the objects the daemon says so and runs as before. The
-parsers, the linking and the daemon's handling are tested.
+**Status:** tested on Ubuntu 24.04 (kernel 6.8, arm64) with the distribution's
+Python and OpenSSL against a local HTTPS server that answers like a model API:
+`sudo scripts/tlstap-smoke.sh <binary>`. The x86-64 object is built from the
+same source and has not run on such a machine. No real agent and no real model
+API has been tried.
 
 ## What is kept
 
@@ -80,7 +80,9 @@ controls that process. Do not use a link as a security decision.
 
 Only programs that call OpenSSL's `SSL_read` and `SSL_write` through a
 `libssl` shared library, or export them from their own binary, and speak
-HTTP/1.1. None of the rows below has been checked against a real binary.
+HTTP/1.1. Only the first
+row has been checked against a real program (Python's own HTTPS client, not the
+SDKs).
 
 | Program | Expected |
 |---|---|

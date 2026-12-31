@@ -700,8 +700,7 @@ daemon without root can change the file.
 `daemon --link-tool-calls` (off by default, Linux) reads the names of the tools
 a model asks an agent for, from the agent's OpenSSL, and marks the programs,
 files and connections that follow. Prompts and tool arguments are never kept.
-It does not see Claude Code's native binary, Codex, Go programs or HTTP/2, and
-its kernel side is not yet tested on a kernel: see
+It does not see Claude Code's native binary, Codex, Go programs or HTTP/2: see
 [docs/notes/tool-call-link.md](docs/notes/tool-call-link.md).
 
 ## Logs and SIEM
