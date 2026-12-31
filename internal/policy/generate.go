@@ -291,6 +291,7 @@ func Generate(in GenInput) *Generated {
 
 	// Programs: the binaries it was seen running, listed disarmed (observe).
 	p.Programs.Mode = ProgramsObserve
+	p.Filesystem.Mode = ProgramsObserve
 	if a != nil {
 		runs := map[string]string{}
 		loader := false

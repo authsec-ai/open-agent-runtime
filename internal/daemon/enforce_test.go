@@ -427,3 +427,5 @@ func TestStaleMemberIsNotTheAgents(t *testing.T) {
 		t.Error("stale membership kept")
 	}
 }
+
+func (f *fakeEnforcer) FilesChecked(int) bool { return false }

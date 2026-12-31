@@ -19,6 +19,7 @@ import (
 	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/execguard"
+	"github.com/authsec-ai/open-agent-runtime/internal/fileguard"
 	"github.com/authsec-ai/open-agent-runtime/internal/link"
 	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 	"github.com/authsec-ai/open-agent-runtime/internal/proc"
@@ -165,7 +166,9 @@ func Run(ctx context.Context, opt Options) error {
 	havePolicies := opt.PolicyDir != "" || opt.ConsolePolicyDir != ""
 	enforcing := "off (no policy folder)"
 	programs := "not checked (enforcement is off)"
+	files := programs
 	var guard *execguard.Guard
+	var fileGuard *fileguard.Guard
 	if havePolicies {
 		enforcing = "decisions logged, nothing blocked"
 		switch {
@@ -195,6 +198,15 @@ func Run(ctx context.Context, opt Options) error {
 					engCfg.CgroupID = func(name string) (uint64, error) { return execguard.CgroupID(cg.Path(name)) }
 					programs = "checked at exec (BPF LSM)"
 				}
+				// Files of running agents: the file guard (BPF LSM).
+				if g, err := fileguard.Open(); err != nil {
+					files = "not checked (" + err.Error() + ")"
+				} else {
+					fileGuard = g
+					engCfg.FileGuard, engCfg.FileContext = g, fileContext
+					engCfg.CgroupID = func(name string) (uint64, error) { return execguard.CgroupID(cg.Path(name)) }
+					files = "checked as their policy's filesystem.mode says (BPF LSM)"
+				}
 			}
 		}
 	}
@@ -205,6 +217,11 @@ func Run(ctx context.Context, opt Options) error {
 	if guard != nil {
 		defer guard.Close()
 		guardRefusals = guard.Refusals()
+	}
+	var fileRefusals <-chan fileguard.Refusal
+	if fileGuard != nil {
+		defer fileGuard.Close()
+		fileRefusals = fileGuard.Refusals()
 	}
 	var policyStamp string
 	stamp := func() string { return dirStamp(opt.PolicyDir) + "|" + dirStamp(opt.ConsolePolicyDir) }
@@ -278,7 +295,7 @@ func Run(ctx context.Context, opt Options) error {
 		deps.Untrack = s.Untrack
 	}
 	m = NewMonitor(deps, write, llm)
-	write(events.Record{Type: events.Sensor, Note: "started (" + mode + "); enforcement " + enforcing + "; programs " + programs})
+	write(events.Record{Type: events.Sensor, Note: "started (" + mode + "); enforcement " + enforcing + "; programs " + programs + "; files " + files})
 	fmt.Fprintf(opt.Status, "open-agent-runtime daemon: %s mode, writing %s\nenforcement: %s\n", mode, opt.LogPath, enforcing)
 
 	// Control socket.
@@ -420,6 +437,13 @@ func Run(ctx context.Context, opt Options) error {
 				continue
 			}
 			eng.ProgramRefused(r)
+		case r, ok := <-fileRefusals:
+			if !ok {
+				fileRefusals = nil
+				write(events.Record{Type: events.Sensor, Note: "file guard stopped: files are no longer checked"})
+				continue
+			}
+			eng.FileRefused(r)
 		case c := <-calls:
 			resp := handleCall(c, eng, m, sandboxes, write, func() { reloadAll("reload") })
 			if c.req.Op == control.OpSandbox && resp.OK {

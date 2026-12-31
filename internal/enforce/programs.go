@@ -107,34 +107,61 @@ func (r *rehearsal) cleanSince() time.Time {
 // guardMode is the mode the guard applies to a policy: enforce only once
 // the list has rehearsed cleanly for MinRehearsal.
 func (e *Engine) guardMode(p *policy.Policy) execguard.Mode {
+	return e.arm("programs", p.Agent.ID, p.ProgramsMode(), listHash(p))
+}
+
+// rehearsalKey names the record of a policy's "programs" or "files" list.
+func rehearsalKey(kind, id string) string {
+	if kind == "programs" {
+		return id
+	}
+	return kind + "\x00" + id
+}
+
+// missed notes a refusal in rehearsal, which starts the wait again.
+func (e *Engine) missed(kind, id string) {
+	key := rehearsalKey(kind, id)
+	rec := e.prog.rehearsals[key]
+	if rec == nil {
+		return
+	}
+	rec.LastRefusal = e.cfg.Now()
+	e.saveState()
+	if e.prog.said[key] == "wait" {
+		e.prog.said[key] = "" // say again when it will arm
+	}
+	e.prog.dirty = true
+}
+
+// arm is the mode the guard applies to one of a policy's lists.
+func (e *Engine) arm(kind, id, mode, hash string) execguard.Mode {
 	pr := e.prog
 	now := e.cfg.Now()
-	mode := p.ProgramsMode()
 	if mode == policy.ProgramsObserve {
 		return 0
 	}
-	hash := listHash(p)
-	r := pr.rehearsals[p.Agent.ID]
+	key := rehearsalKey(kind, id)
+	r := pr.rehearsals[key]
 	if r == nil || r.Hash != hash {
 		r = &rehearsal{Hash: hash, Since: now}
-		pr.rehearsals[p.Agent.ID] = r
+		pr.rehearsals[key] = r
 		e.saveState()
 	}
 	if mode == policy.ProgramsRehearse {
-		e.sayPrograms(p.Agent.ID, "rehearse", fmt.Sprintf("programs of %s: rehearsing (refusals are logged, nothing is refused)", p.Agent.ID))
+		e.sayPrograms(key, "rehearse", fmt.Sprintf("%s of %s: rehearsing (refusals are logged, nothing is refused)", kind, id))
 		return execguard.Rehearse
 	}
 	from := r.cleanSince()
 	if left := e.cfg.MinRehearsal - now.Sub(from); left > 0 {
-		why := fmt.Sprintf("programs of %s: enforce waits for a clean rehearsal; rehearsing until %s (%s without a refusal)",
-			p.Agent.ID, from.Add(e.cfg.MinRehearsal).Local().Format("Jan 2 15:04"), e.cfg.MinRehearsal)
+		why := fmt.Sprintf("%s of %s: enforce waits for a clean rehearsal; rehearsing until %s (%s without a refusal)",
+			kind, id, from.Add(e.cfg.MinRehearsal).Local().Format("Jan 2 15:04"), e.cfg.MinRehearsal)
 		if !r.LastRefusal.IsZero() && r.LastRefusal.After(r.Since) {
 			why += fmt.Sprintf("; last would-be refusal %s", r.LastRefusal.Local().Format("Jan 2 15:04"))
 		}
-		e.sayPrograms(p.Agent.ID, "wait", why)
+		e.sayPrograms(key, "wait", why)
 		return execguard.Rehearse
 	}
-	e.sayPrograms(p.Agent.ID, "armed", fmt.Sprintf("programs of %s: enforced (programs not listed are refused)", p.Agent.ID))
+	e.sayPrograms(key, "armed", fmt.Sprintf("%s of %s: enforced (what the policy does not allow is refused)", kind, id))
 	return execguard.Enforce
 }
 
@@ -291,14 +318,7 @@ func (e *Engine) ProgramRefused(r execguard.Refusal) {
 		policyID = l.policy
 	}
 	if r.Mode == execguard.Rehearse && policyID != "" {
-		if rec := e.prog.rehearsals[policyID]; rec != nil {
-			rec.LastRefusal = e.cfg.Now()
-			e.saveState()
-			if e.prog.said[policyID] == "wait" {
-				e.prog.said[policyID] = "" // say again when it will arm
-			}
-			e.prog.dirty = true
-		}
+		e.missed("programs", policyID)
 	}
 	if l != nil {
 		for _, pat := range l.patterns {
