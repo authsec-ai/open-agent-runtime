@@ -131,7 +131,7 @@ func enforceStatus(w io.Writer) error {
 	if len(e.Leftovers) > 0 {
 		fmt.Fprintf(w, "\nleft running by agents that ended: %d\n", len(e.Leftovers))
 		for _, g := range e.Leftovers {
-			state := "programs checked"
+			state := "programs or files checked"
 			switch {
 			case g.Quarantined:
 				state = "QUARANTINED (frozen, no network)"
