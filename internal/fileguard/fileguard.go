@@ -32,6 +32,9 @@ const (
 	Deny      Rule = 1
 	ReadWrite Rule = 2
 	ReadOnly  Rule = 4
+	// Hold: a folder on the way to a denied path. It may not be renamed or
+	// removed. It says nothing about the files in it.
+	Hold Rule = 8
 )
 
 // Ident is a file or folder as the kernel identifies it.

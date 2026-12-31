@@ -128,6 +128,19 @@ func enforceStatus(w io.Writer) error {
 		}
 		fmt.Fprintf(w, "  %-24s pid %-8d %s\n", a.Name, a.PID, state)
 	}
+	if len(e.Leftovers) > 0 {
+		fmt.Fprintf(w, "\nleft running by agents that ended: %d\n", len(e.Leftovers))
+		for _, g := range e.Leftovers {
+			state := "programs checked"
+			switch {
+			case g.Quarantined:
+				state = "QUARANTINED (frozen, no network)"
+			case !g.ProgramsOnly:
+				state = enforcedState(g)
+			}
+			fmt.Fprintf(w, "  %-24s group %s  %s\n", g.Agent.Name, g.Group, state)
+		}
+	}
 	if byConsole {
 		fmt.Fprintln(w, "\nconsole policies are changed in the AuthSec console; 'sudo open-agent-runtime disconnect' removes them")
 		fmt.Fprintln(w, "('release' lifts only a quarantine, not a policy)")
