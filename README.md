@@ -560,11 +560,13 @@ everything the agent starts. A file is judged by where it is on disk, so links,
 renames and mounts made by the agent do not help it. The folders on the way to
 a denied path cannot be renamed or removed by the agent (with a denied
 `{project}/config/key`, that is `config`, the project and the folders above it),
-whether or not the denied file exists yet; other folders are not affected. A denied file or folder
-that the service has seen stays denied while it exists, also when it is moved
-away from the listed path. The service keeps it open for this, so a filesystem
-holding a denied path cannot be unmounted while the service runs (`umount -l`
-still works).
+whether or not the denied file exists yet; other folders are not affected.
+
+What a denied path led to while an agent under that policy was running stays
+denied while it exists, also when it is moved away from the listed path, or when
+the path was a link that is gone. The service keeps it open for this, so a
+filesystem holding it cannot be unmounted until the policy no longer denies the
+path or the service stops (`umount -l` still works).
 
 - It needs the BPF LSM, as `programs` does, and Linux 5.17 or later.
 - `{project}` is the git project, or else the folder, the agent was in when the
@@ -575,8 +577,10 @@ still works).
 
 It does not cover:
 
-- a denied file that was moved away from its path before the service (re)started
-  and saw it;
+- a denied file that was moved away from its path before an agent under the
+  policy ran, or before the service last started;
+- a filesystem mounted inside a denied folder, once someone other than the agent
+  moves that folder;
 - files the agent already had open, and connecting to UNIX sockets such as
   Docker's (start the agent with `run --enforce` for those);
 - a denied path whose parent folder does not exist yet, for the few seconds

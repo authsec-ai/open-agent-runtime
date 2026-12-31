@@ -18,6 +18,12 @@ func fileID(st os.FileInfo) string {
 	return ""
 }
 
+// isNode reports whether a file has this inode number.
+func isNode(st os.FileInfo, ino uint64) bool {
+	s, ok := st.Sys().(*syscall.Stat_t)
+	return ok && uint64(s.Ino) == ino
+}
+
 // deleted reports whether an open file has no name left (or, on a network
 // filesystem, is no longer there).
 func deleted(f *os.File) bool {

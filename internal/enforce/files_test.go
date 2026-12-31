@@ -39,6 +39,8 @@ type fakeFiles struct {
 	idOf   map[string]fileguard.Ident
 	rules  map[uint32]map[fileguard.Key]fileguard.Rule
 	agents map[uint64]fileSetting
+	// learned runs after the identities were read.
+	learned func()
 }
 
 func (f *fakeFiles) Identify(paths []string) (map[string]fileguard.Ident, map[string]error) {
@@ -51,6 +53,9 @@ func (f *fakeFiles) Identify(paths []string) (map[string]fileguard.Ident, map[st
 			continue
 		}
 		f.idOf[p], out[p] = id, id
+	}
+	if f.learned != nil {
+		f.learned()
 	}
 	return out, errs
 }
@@ -252,8 +257,20 @@ func TestDeniedStaysDeniedWhenMoved(t *testing.T) {
 	if env.g.denied(key) || env.g.denied(dir) {
 		t.Fatal("still denied without the rule")
 	}
+	if n := len(env.e.files.kept); n != 1 { // {home}/.ssh
+		t.Fatalf("%d held without the rule", n)
+	}
+	// Back at their paths they are denied again, and stay so when moved.
+	must(os.Rename(h("work/moved"), h("work/conf")))
+	must(os.Rename(h("work/b"), h("work/a")))
 	env.e.SetPolicies(setOf(t, doc))
 	env.sync(t)
+	must(os.Rename(h("work/conf"), h("work/moved")))
+	must(os.Rename(h("work/a"), h("work/b")))
+	env.sync(t)
+	if !env.g.denied(key) || !env.g.denied(dir) {
+		t.Fatal("not denied when the rule is back")
+	}
 	// Once deleted, its number may go to any file: the rule goes with it.
 	must(os.Remove(h("work/moved/key")))
 	must(os.Remove(h("work/b/private")))
@@ -294,6 +311,63 @@ func TestDeniedReplacedAndLinked(t *testing.T) {
 	env.sync(t)
 	if !env.g.denied(second) {
 		t.Fatal("the file is still there under another name")
+	}
+}
+
+// Held files are let go when no policy denies them, also while no agent runs,
+// and stay held when another policy denies the same path.
+func TestDeniedLetGoWithTheRule(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	name := filepath.Join(env.home, "work/.env")
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.run(t, filesDoc("enforce", "enforce", "  deny: ['{project}/.env']\n"))
+	env.e.AgentStopped(200)
+	env.sync(t)
+	if n := len(env.e.files.kept); n != 1 {
+		t.Fatalf("%d held for the next agent, want 1", n)
+	}
+	other := strings.Replace(filesDoc("enforce", "enforce", "  deny: ['{home}/work/.env']\n"), "id: codex", "id: goose", 1)
+	env.e.SetPolicies(setOf(t, filesDoc("enforce", "observe", "  deny: ['{project}/.env']\n"), other))
+	env.sync(t)
+	if n := len(env.e.files.kept); n != 1 {
+		t.Fatalf("%d held, want 1: another policy denies it", n)
+	}
+	// (Removing a policy's file is not enough: the last usable one stays.)
+	env.e.SetPolicies(setOf(t, filesDoc("enforce", "observe", "  deny: ['{project}/.env']\n"),
+		strings.Replace(other, "  mode: enforce", "  mode: observe", 1)))
+	env.sync(t)
+	if n := len(env.e.files.kept); n != 0 {
+		t.Fatalf("%d held by a policy that only observes", n)
+	}
+}
+
+// A file replaced between two looks is never held under the other's identity.
+func TestDeniedReplacedWhileLearning(t *testing.T) {
+	env := newFilesEnv(t, 0)
+	name := filepath.Join(env.home, "work/.env")
+	write := func(p string) {
+		t.Helper()
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(name)
+	write(name + ".new")
+	old, _ := identOf(name)
+	env.g.learned = func() { _ = os.Rename(name+".new", name) }
+	env.run(t, filesDoc("enforce", "enforce", "  deny: ['{project}/.env']\n"))
+	env.g.learned = nil
+	env.sync(t)
+	env.sync(t)
+	now, _ := identOf(name)
+	if err := os.Rename(name, name+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	env.sync(t)
+	if env.g.denied(old) || !env.g.denied(now) {
+		t.Errorf("replaced: old %t, new %t", env.g.denied(old), env.g.denied(now))
 	}
 }
 
