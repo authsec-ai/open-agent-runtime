@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,6 +127,19 @@ func enforceStatus(w io.Writer) error {
 			}
 		}
 		fmt.Fprintf(w, "  %-24s pid %-8d %s\n", a.Name, a.PID, state)
+	}
+	if len(e.Leftovers) > 0 {
+		fmt.Fprintf(w, "\nleft running by agents that ended: %d\n", len(e.Leftovers))
+		for _, g := range e.Leftovers {
+			state := "programs or files checked"
+			switch {
+			case g.Quarantined:
+				state = "QUARANTINED (frozen, no network)"
+			case !g.ProgramsOnly:
+				state = enforcedState(g)
+			}
+			fmt.Fprintf(w, "  %-24s group %s  %s\n", g.Agent.Name, g.Group, state)
+		}
 	}
 	if byConsole {
 		fmt.Fprintln(w, "\nconsole policies are changed in the AuthSec console; 'sudo open-agent-runtime disconnect' removes them")
@@ -300,10 +314,10 @@ func newEnforceClaudeCmd() *cobra.Command {
 				return err
 			}
 			b, _ := json.MarshalIndent(s, "", "  ")
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := enforce.MkdirReadable(filepath.Dir(path)); err != nil {
 				return ioErr(fmt.Errorf("%w (run with sudo)", err))
 			}
-			if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+			if err := enforce.WriteReadable(path, append(b, '\n')); err != nil {
 				return ioErr(fmt.Errorf("%w (run with sudo)", err))
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\n", path)
@@ -373,7 +387,11 @@ func claudeSettings(dir, bin string) (map[string]any, []string, string, error) {
 	}
 	var p *policy.Policy
 	if files, err := policy.LoadDir(abs); err == nil {
-		p, _ = policy.NewSet(files).For("claude-code")
+		if p, err = policy.NewSet(files).For("claude-code"); err != nil {
+			notes = append(notes, fmt.Sprintf("the claude-code policy has errors (%v): the hook blocks every tool call until it is fixed", err))
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, "", fmt.Errorf("the policies in %s cannot be read: %w", abs, err)
 	} else {
 		notes = append(notes, fmt.Sprintf("no policy folder at %s yet: the hook allows everything until there is one", abs))
 	}
@@ -406,8 +424,8 @@ func newHookCmd() *cobra.Command {
 }
 
 // runClaudeHook decides one tool call. Fail closed: a broken claude-code
-// policy denies (exit 2); a missing folder or policy allows (nothing to
-// enforce yet).
+// policy, or a folder that cannot be read, denies (exit 2); a missing folder or
+// policy allows (nothing to enforce yet).
 func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	if dir == "" {
 		dir = enforcementDir()
@@ -420,6 +438,10 @@ func runClaudeHook(in io.Reader, out, errOut io.Writer, dir string) error {
 	agent := &events.Agent{ID: "claude-code", Name: "Claude Code", PID: os.Getppid()}
 	none := enforce.HookDecision{Decision: policy.Decision{Action: policy.Allow, Rule: "no policy"}, What: hin.ToolName}
 	files, err := policy.LoadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(errOut, "Open Agent Runtime: %s\n", unreadablePolicies(dir, err))
+		return &ExitError{Code: 2, Err: err}
+	}
 	if err != nil { // no policy folder: nothing to enforce
 		reportToolCall(agent, "claude-hook", hin.ToolName, hin.SessionID, none, false)
 		return nil

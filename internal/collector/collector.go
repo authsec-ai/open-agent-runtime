@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/authsec-ai/open-agent-runtime/internal/control"
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/link"
 	"github.com/authsec-ai/open-agent-runtime/internal/proc"
@@ -430,7 +431,7 @@ func (c *Collector) apply(ctx context.Context, d Desired) {
 	}
 	head := fmt.Sprintf("# Delivered by the AuthSec control plane: workload %s, delivery %d, %s mode.\n# Signed manifest %s. This file is replaced on the next delivery.\n",
 		d.WorkloadID, d.Revision, mode, manHash[:16])
-	if err := os.MkdirAll(c.opt.PolicyDir, 0o755); err != nil {
+	if err := enforce.MkdirReadable(c.opt.PolicyDir); err != nil {
 		fail(err.Error())
 		return
 	}

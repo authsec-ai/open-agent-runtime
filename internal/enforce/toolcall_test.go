@@ -215,3 +215,22 @@ func TestMaybeMCP(t *testing.T) {
 		}
 	}
 }
+
+func TestHookUninstallLeavesOthersFiles(t *testing.T) {
+	for _, a := range HookAgents {
+		for _, f := range HookFiles(a.ID, "linux") {
+			f.Path = filepath.Join(t.TempDir(), "f")
+			for _, own := range []string{"", "{}", `{"version":1}`, `{"hooks":{}}`, `{"a":1,  "hooks":{"BeforeTool":[{"command":"mine"}]}}`, "// c\n{}", "x = 1\n"} {
+				if err := os.WriteFile(f.Path, []byte(own), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if ch, err := f.Apply(""); ch || err != nil {
+					t.Errorf("%s: %q: %v %v", a.ID, own, ch, err)
+				}
+				if b, err := os.ReadFile(f.Path); err != nil || string(b) != own {
+					t.Errorf("%s: %q became %q %v", a.ID, own, b, err)
+				}
+			}
+		}
+	}
+}

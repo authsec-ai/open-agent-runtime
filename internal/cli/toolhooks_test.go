@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 )
 
 func TestToolHook(t *testing.T) {
@@ -63,5 +65,76 @@ func TestToolHook(t *testing.T) {
 	}
 	if _, errOut, code := run("other", curl, dir); code != 2 || errOut == "" {
 		t.Errorf("unknown agent: %d", code)
+	}
+}
+
+func TestToolsAllGoesOnPastABadFile(t *testing.T) {
+	dir := t.TempDir()
+	prev := hookFiles
+	defer func() { hookFiles = prev }()
+	hookFiles = func(agent, _ string) []enforce.HookFile {
+		files := prev(agent, "linux")
+		for i := range files {
+			files[i].Path = filepath.Join(dir, agent+"-"+filepath.Base(files[i].Path))
+		}
+		return files
+	}
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		root := NewRoot(&out, &out)
+		root.SetArgs(append([]string{"enforce", "tools"}, args...))
+		err := root.Execute()
+		return out.String(), err
+	}
+	// The first and third agents' files are JSON with comments.
+	bad := []string{hookFiles("codex", "")[0].Path, hookFiles("copilot", "")[0].Path}
+	write := func(content string) {
+		for _, p := range bad {
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	installed := func() (n int) {
+		for _, a := range []string{"gemini-cli", "cursor"} {
+			if hookFiles(a, "")[0].Installed() {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(what string, err error) {
+		t.Helper()
+		// Execute prints what the outermost ExitError holds: both files.
+		var ee *ExitError
+		if !errors.As(err, &ee) || ee.Code != ExitIO || !strings.Contains(ee.Err.Error(), bad[0]) || !strings.Contains(ee.Err.Error(), bad[1]) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	write("// c\n{}")
+	_, err := run("install", "--all", "--bin", "/bin/x", "--dir", dir)
+	check("install", err)
+	if installed() != 2 {
+		t.Errorf("the other agents have no hook: %d", installed())
+	}
+	// Codex's second file goes with its first.
+	if _, err := os.Stat(hookFiles("codex", "")[1].Path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("half of Codex was installed: %v", err)
+	}
+	// A file without our hook needs no parsing: nothing to report.
+	if out, err := run("uninstall", "--all"); err != nil || installed() != 0 {
+		t.Errorf("uninstall: %v %s", err, out)
+	}
+	for _, p := range bad {
+		_ = os.Remove(p)
+	}
+	if _, err := run("install", "--all", "--bin", "/bin/x", "--dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	write("// c\n" + " hook tool-call --agent ")
+	_, err = run("uninstall", "--all")
+	check("uninstall", err)
+	if installed() != 0 {
+		t.Errorf("the other agents keep their hook: %d", installed())
 	}
 }
