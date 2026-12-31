@@ -321,13 +321,24 @@ func installService(w io.Writer, logPath string, extra []string) error {
 	fmt.Fprintf(w, "wrote %s\n", unitPath)
 	if old != nil {
 		err = old.replace(w, connDir, systemctl)
-	} else if err = systemctl("daemon-reload"); err == nil {
-		err = systemctl("enable", "--now", unitName)
+	} else {
+		err = startService(systemctl)
 	}
 	if err != nil {
 		return ioErr(err)
 	}
 	fmt.Fprintf(w, "started %s; events go to %s\nCheck it with: open-agent-runtime daemon status\n", unitName, logPath)
+	return nil
+}
+
+// startService starts the installed unit. A service that already runs is
+// restarted: 'enable --now' would leave it running with its old options.
+func startService(systemctl func(...string) error) error {
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", unitName}, {"restart", unitName}} {
+		if err := systemctl(args...); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

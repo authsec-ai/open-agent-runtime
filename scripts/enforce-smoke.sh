@@ -35,6 +35,9 @@ cat > "$out/inner.sh" <<'EOF'
 #!/bin/bash
 set -u
 fail() { echo "FAIL: $*"; exit 1; }
+# GitHub's DNS answer can change between lookups. This daemon polls, so it
+# allows only the addresses it looked up itself: keep one.
+echo "$(getent ahostsv4 api.github.com | awk 'NR == 1 {print $1}') api.github.com" >>/etc/hosts
 mkdir -p /opt/goose
 cat > /opt/goose/goose <<'G'
 #!/bin/bash

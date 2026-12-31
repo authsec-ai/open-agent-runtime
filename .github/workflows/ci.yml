@@ -18,6 +18,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      # Ubuntu's AppArmor setting would make the isolation test skip itself.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: go test
         shell: bash
         run: |

@@ -12,9 +12,9 @@ import (
 // "cd x && git push --force" is two commands, and the second is denied
 // whatever the first is. Each simple command gives:
 //
-//   - deny candidates: every form a deny or ask rule should see (with and
-//     without wrappers such as sudo or env, the program's base name,
-//     canonical git and rm forms);
+//   - deny candidates: every form a deny or ask rule should see (the
+//     command as written, then after each leading wrapper such as sudo or
+//     env is removed, the program's base name, canonical git and rm forms);
 //   - one allow form: the command after only harmless wrappers (env,
 //     nice, timeout, ...) are removed. sudo stays, so "git status*" does
 //     not allow "sudo git status".
@@ -173,7 +173,11 @@ func addArgv(out *parsedLine, argv []string, depth int) bool {
 	c.deny = append(c.deny, strings.Join(argv, " "))
 	allowArgv, _ := unwrap(argv, true)
 	c.allow = strings.Join(allowArgv, " ")
-	inner, script := unwrap(argv, false)
+	forms, inner, script := unwrapAll(argv)
+	if forms == nil {
+		return false // more wrappers than any real command has
+	}
+	c.deny = append(c.deny, forms...)
 	if script != "" {
 		// sh -c 'script': the script's commands are decided themselves.
 		if !parseInto(out, script, depth+1) {
@@ -182,7 +186,6 @@ func addArgv(out *parsedLine, argv []string, depth int) bool {
 		c.allow = ""
 	}
 	if len(inner) > 0 {
-		c.deny = append(c.deny, strings.Join(inner, " "))
 		c.deny = append(c.deny, canonical(inner)...)
 	}
 	out.cmds = append(out.cmds, c)
@@ -194,6 +197,31 @@ var (
 	privWrappers   = map[string]bool{"sudo": true, "doas": true, "su": false, "xargs": true, "watch": true, "flock": false}
 	shellNames     = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 )
+
+// maxWrappers bounds how many leading wrappers are looked through.
+const maxWrappers = 16
+
+// unwrapAll removes the leading wrappers one at a time. forms holds the
+// command after each step, so a rule on any program in the chain sees it:
+// "env nice sudo id" gives "nice sudo id", "sudo id" and "id". It is nil when
+// the chain is too long. inner is the last form; script is as for unwrap.
+func unwrapAll(argv []string) (forms []string, inner []string, script string) {
+	forms = []string{}
+	for range maxWrappers {
+		if len(argv) == 0 {
+			return forms, nil, ""
+		}
+		prog := baseProgram(argv[0])
+		argv = append([]string{prog}, argv[1:]...)
+		forms = append(forms, strings.Join(argv, " "))
+		if !benignWrappers[prog] && !privWrappers[prog] {
+			_, script = unwrap(argv, false)
+			return forms, argv, script
+		}
+		argv = skipWrapperArgs(prog, argv[1:])
+	}
+	return nil, nil, ""
+}
 
 // unwrap removes leading wrapper programs. With benignOnly, it stops at the
 // first privilege wrapper (sudo, doas, xargs). script is the -c argument of

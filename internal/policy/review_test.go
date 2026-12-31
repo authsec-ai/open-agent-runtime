@@ -37,6 +37,7 @@ func TestCommandBypassesAreDenied(t *testing.T) {
 		"bash -c 'git push --force'",
 		"bash -lc \"cd x && git push -f\"",
 		"env sudo rm -rf /",
+		"env sudo id",
 		"git -C . push --force",
 		"git push origin main --force",
 		"git push origin +main",
@@ -55,6 +56,37 @@ func TestCommandBypassesAreDenied(t *testing.T) {
 		if d := p.DecideCommand(cmd); d.Action != Deny {
 			t.Errorf("%q: %+v, want deny", cmd, d)
 		}
+	}
+}
+
+// A rule on a program that is itself a wrapper (sudo, doas) must match it
+// behind other wrappers too, not only the command at the end of the chain.
+func TestRulesSeeEveryWrapper(t *testing.T) {
+	p := &Policy{Commands: Commands{Default: Allow, Deny: []string{"sudo *", "doas *"}, Ask: []string{"xargs *"}}}
+	for cmd, want := range map[string]string{
+		"sudo id":                              Deny,
+		"env sudo id":                          Deny,
+		"env A=1 B=2 sudo id":                  Deny,
+		"timeout 5 sudo id":                    Deny,
+		"nice -n 5 nohup /usr/bin/sudo id":     Deny,
+		"command doas id":                      Deny,
+		"xargs -n1 sudo rm":                    Deny,
+		"watch env sudo id":                    Deny,
+		"ls | env sudo tee /etc/hosts":         Deny,
+		"bash -c 'env sudo id'":                Deny,
+		"env xargs echo":                       Ask,
+		"env LANG=C ls":                        Allow,
+		"env":                                  Allow,
+		"echo sudo id":                         Allow,
+		strings.Repeat("env ", 12) + "sudo id": Deny,
+		strings.Repeat("env ", 40) + "sudo id": Ask, // cannot be decided
+	} {
+		if d := p.DecideCommand(cmd); d.Action != want {
+			t.Errorf("%q: %+v, want %s", cmd, d, want)
+		}
+	}
+	if d := p.DecideArgv([]string{"/usr/bin/env", "sudo", "id"}); d.Action != Deny {
+		t.Errorf("argv: %+v, want deny", d)
 	}
 }
 

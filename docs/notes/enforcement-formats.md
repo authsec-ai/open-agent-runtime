@@ -92,8 +92,9 @@ Checked with `make ebpf-test`-style container runs (root, real kernel) and on Ub
   - **Environment:** session variables (D-Bus, ssh-agent, Docker, tmux, display) are removed.
   - **Refused setups:** it refuses to run without the daemon (unless `--no-daemon`), with the home directory as the project, or when a denied credential store would stay readable.
 - **Isolation (hiding session sockets):** Landlock cannot block `connect()` to named UNIX sockets. `run --enforce` therefore runs the agent in its own user and mount namespace and covers `/run/user/<uid>`, `docker.sock`, X11, tmux and the ssh-agent socket.
-  - **Known gap (checked 2026-12-31 on Ubuntu 24.04):** this works only for root. For a normal user the helper process loses its capabilities when it starts, the mount fails with "operation not permitted", and the sockets stay reachable. The CLI prints a note; `--isolate on` refuses to start.
-  - On Ubuntu 24.04+ AppArmor also blocks the namespace for unprofiled programs. The process then cannot reach the service's control socket, so `run --enforce` stops with "the daemon did not take the agent under host rules". Either pass `--isolate off`, or install this profile as root:
+  - The helper process keeps `CAP_SYS_ADMIN` over its own namespace only, to mount the covers, and gives it up before the agent starts. Covers that already exist cannot be removed from a nested namespace, and Landlock refuses mounts.
+  - On Ubuntu 24.04+ AppArmor blocks mounts in the namespace of an unprofiled program, and connections to the daemon's socket from it. `run --enforce` checks this first and then starts the agent without the namespace: still confined and still under the daemon's rules, with a note naming the sockets that stay reachable. `--isolate on` refuses instead.
+  - To allow it, install this profile as root:
 
 ```
 # /etc/apparmor.d/open-agent-runtime   (then: sudo apparmor_parser -r /etc/apparmor.d/open-agent-runtime)

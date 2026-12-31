@@ -171,12 +171,10 @@ open-agent-runtime daemon status
 ```
 
 To change the service's options, run `daemon install` again with **all** the
-options you want, then restart it. A running service keeps its old options
-until the restart:
+options you want. It replaces the old options and restarts the service:
 
 ```sh
 sudo open-agent-runtime daemon install --quarantine-threats --siem syslog+tls://siem.example.com:6514
-sudo systemctl restart open-agent-runtime
 ```
 
 ### Upgrade
@@ -398,9 +396,9 @@ mcp_servers:                 # MCP servers it may load, by name
 - `{home}` is the user's home directory and `{project}` is the project the
   agent works in.
 - A command line is split into its simple commands, and each one is checked:
-  `cd app && git push` and `bash -c "git push"` both match `git push*`. A
-  wrapper such as `env` or `timeout` does not hide the command behind it from a
-  rule on that command.
+  `cd app && git push` and `bash -c "git push"` both match `git push*`. `deny`
+  and `ask` rules also look behind wrappers such as `env`, `timeout` and
+  `nohup`, so `env sudo id` matches `sudo *`.
 - In `programs`, `*` matches within one folder and `**` at any depth.
 - Unknown keys are errors, so a typo cannot weaken a policy silently. A file
   with errors is not applied, and its agent does not fall back to the `"*"`
@@ -473,21 +471,26 @@ If the policy denies the network by default, the service must be running,
 because Landlock alone can limit only TCP ports. `--no-daemon` accepts that and
 runs without the service.
 
-**On Ubuntu 24.04 and later**, a normal user also needs `--isolate off` while
-the service is running:
+The agent cannot see the sockets that would run work for it outside the
+confinement: Docker, Podman, `ssh-agent`, tmux, the display, and everything in
+`/run/user/<uid>`. `--isolate off` leaves them visible, for an agent that needs
+one of them. `--isolate on` refuses to start when they cannot be hidden.
+
+**On Ubuntu 24.04 and later**, a normal user needs an AppArmor profile for
+that. Without it the agent still starts confined, and a note says which sockets
+stay reachable. To add the profile, once:
 
 ```sh
-open-agent-runtime run --enforce --isolate off -- claude
+sudo tee /etc/apparmor.d/open-agent-runtime >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+profile open-agent-runtime /usr/local/bin/open-agent-runtime flags=(unconfined) {
+  userns,
+  include if exists <local/open-agent-runtime>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/open-agent-runtime
 ```
-
-Without it the command stops with "the daemon did not take the agent under host
-rules", because AppArmor restricts the private namespace the agent would start
-in.
-
-For a normal user, `run --enforce` does not hide session sockets (Docker,
-`ssh-agent`, `systemd --user`) in this version, although it tries to. Landlock
-cannot block connections to them. If the agent must not reach Docker or your SSH
-agent, run it as a user without access to them, or in a sandbox as below.
 
 ### In an OpenShell sandbox
 
@@ -569,7 +572,6 @@ To forward records as they happen, give the service one or more targets:
 echo 'AUTHSEC_SIEM_TOKEN=...' | sudo install -m 600 /dev/stdin /etc/authsec/siem.env
 sudo open-agent-runtime daemon install --siem splunk+https://splunk.example.com:8088 \
   --siem-token-env AUTHSEC_SIEM_TOKEN
-sudo systemctl restart open-agent-runtime
 ```
 
 Decisions, detections, agent starts and stops, and sensor records are sent,
@@ -727,8 +729,9 @@ model API hosts and the policy's hosts in DNS.
   cannot be told apart. With eBPF the daemon allows the addresses it sees in
   DNS answers. When it polls, it knows only its own lookups, so an allowed host
   whose address changes often can be blocked for a short time.
-- A denied command is killed just after it starts, not before. Use `programs`
-  to refuse a binary before it runs.
+- Command rules match text, and there are many ways to write a command. Outside
+  Claude Code, a denied command is also killed just after it starts, not
+  before. To be sure a binary cannot run, use `programs`.
 - Root can stop the service. An agent that has root is not contained.
 
 More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.md).
@@ -739,13 +742,13 @@ More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.
 |---|---|
 | `access` or `logs` says permission denied | the service's log belongs to root: use `sudo` |
 | `daemon status` shows `started (polling)` | no root, a kernel before 5.8, or no BTF (`ls /sys/kernel/btf/vmlinux`) |
-| New `daemon install` options have no effect | `sudo systemctl restart open-agent-runtime` |
 | The policy blocks nothing | it says `mode: monitor`, or it is not in `/etc/authsec/policies`; `enforce status` lists the policies in force |
-| "the daemon did not take the agent under host rules" | Ubuntu 24.04 or later: add `--isolate off` to `run --enforce` |
+| `run --enforce` says session sockets cannot be hidden | Ubuntu 24.04 or later: [add the AppArmor profile](#start-an-agent-confined) |
 | An agent cannot reach something it needs | `sudo open-agent-runtime logs --since 1h --type decision` shows the blocked host and the rule |
 | An agent stays blocked after `release` | its policy still applies: set `mode: monitor`, then `enforce reload` |
 | Claude Code blocks every tool call | the hook cannot run: reinstall the program, or remove `/etc/claude-code/managed-settings.d/50-authsec.json` |
 | `programs` does not refuse anything | it is still rehearsing (see `enforce status`), or `bpf` is missing from `/sys/kernel/security/lsm` |
+| "the daemon is not running" right after a start or restart | it needs a few seconds to be ready; try again |
 | The service does not start | `journalctl -u open-agent-runtime -n 50` |
 
 ## Development

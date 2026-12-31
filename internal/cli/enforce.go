@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -704,11 +706,22 @@ func startConfined(cmd *cobra.Command, job confineJob, isolate string) error {
 	if isolate == "off" || len(job.Hide) == 0 || enforce.IsolationAttr() == nil {
 		return confine(errOut, job, false)
 	}
-	b, err := json.Marshal(job)
+	self, err := os.Executable()
 	if err != nil {
 		return ioErr(err)
 	}
-	self, err := os.Executable()
+	// Find out first. In a namespace that AppArmor restricts (the default on
+	// Ubuntu 24.04+) nothing can be hidden and the daemon cannot be reached,
+	// so the agent then starts outside one.
+	if err := probeIsolation(self); err != nil {
+		if isolate == "on" {
+			return ioErr(fmt.Errorf("session sockets cannot be hidden: %w", err))
+		}
+		fmt.Fprintf(errOut, "open-agent-runtime:   note: session sockets cannot be hidden (%v).\n", err)
+		fmt.Fprintf(errOut, "open-agent-runtime:   On Ubuntu 24.04+ an AppArmor profile allows it; see docs/notes/enforcement-formats.md.\n")
+		return confine(errOut, job, false)
+	}
+	b, err := json.Marshal(job)
 	if err != nil {
 		return ioErr(err)
 	}
@@ -717,11 +730,7 @@ func startConfined(cmd *cobra.Command, job confineJob, isolate string) error {
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	c.SysProcAttr = enforce.IsolationAttr()
 	if err := c.Start(); err != nil {
-		if isolate == "on" {
-			return ioErr(fmt.Errorf("isolation (a user and mount namespace) is not available: %w", err))
-		}
-		fmt.Fprintf(errOut, "open-agent-runtime:   note: isolation is not available (%v); session sockets stay reachable\n", err)
-		return confine(errOut, job, false)
+		return ioErr(fmt.Errorf("start in a private namespace: %w", err))
 	}
 	err = c.Wait()
 	var ee *exec.ExitError
@@ -731,10 +740,34 @@ func startConfined(cmd *cobra.Command, job confineJob, isolate string) error {
 	return err
 }
 
+// probeIsolation starts this program in a new user and mount namespace, as the
+// agent would be, and lets it check that it may mount there.
+func probeIsolation(self string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, self, "__confine", "--probe")
+	c.SysProcAttr = enforce.IsolationAttr()
+	out, err := c.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if msg := strings.TrimPrefix(strings.TrimSpace(string(out)), "error: "); msg != "" {
+		return errors.New(msg)
+	}
+	return err
+}
+
 func newConfineCmd() *cobra.Command {
-	return &cobra.Command{
+	var probe bool
+	c := &cobra.Command{
 		Use: "__confine", Hidden: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if probe {
+				if _, err := enforce.Hide(nil); err != nil {
+					return ioErr(err)
+				}
+				return nil
+			}
 			var job confineJob
 			if err := json.Unmarshal([]byte(os.Getenv(confineEnv)), &job); err != nil {
 				return usageErr("__confine is started by 'open-agent-runtime run --enforce'")
@@ -742,6 +775,8 @@ func newConfineCmd() *cobra.Command {
 			return confine(cmd.ErrOrStderr(), job, true)
 		},
 	}
+	c.Flags().BoolVar(&probe, "probe", false, "only check that this namespace can hide paths")
+	return c
 }
 
 // confine hides session sockets (in a private namespace), registers with
@@ -753,8 +788,7 @@ func confine(errOut io.Writer, job confineJob, inNamespace bool) error {
 		case err != nil && job.Isolate == "on":
 			return ioErr(fmt.Errorf("could not hide session sockets: %w", err))
 		case err != nil:
-			fmt.Fprintf(errOut, "open-agent-runtime:   note: session sockets stay reachable (%v).\n", err)
-			fmt.Fprintf(errOut, "open-agent-runtime:   On Ubuntu 24.04+ allow user namespaces for open-agent-runtime; see docs/notes/enforcement-formats.md.\n")
+			fmt.Fprintf(errOut, "open-agent-runtime:   note: some session sockets stay reachable (%v).\n", err)
 		default:
 			fmt.Fprintf(errOut, "open-agent-runtime:   hidden: %s\n", strings.Join(hidden, ", "))
 		}
@@ -770,6 +804,12 @@ func confine(errOut io.Writer, job confineJob, inNamespace bool) error {
 			return ioErr(fmt.Errorf("the daemon did not take the agent under host rules: %w", err))
 		}
 		fmt.Fprintf(errOut, "open-agent-runtime:   destinations limited to the policy's hosts by the daemon\n")
+	}
+	if inNamespace {
+		runtime.LockOSThread() // the thread that gives them up starts the agent
+		if err := enforce.DropCapabilities(); err != nil {
+			return ioErr(err)
+		}
 	}
 	a, err := job.Sandbox.ExecConfined(job.Bin, job.Args, job.Env)
 	_ = a
