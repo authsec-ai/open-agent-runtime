@@ -66,6 +66,7 @@ func TestCommandKeepsWhatItHid(t *testing.T) {
 		`sh -c 'mongosh --version' && mongosh "mongodb://h/?a=1&b=2" -p 'HUNTER2' && mkdir -p "x"`,
 		`echo it\'s; mysql -e "a;b" -pHUNTER2`, `mysql -e "say \"a;b\"" -pHUNTER2`,
 		`redis-cli eval "a;b" 0 -a --password HUNTER2`,
+		`docker login -p"x"--password HUNTER2 -u "a;b"`,
 	} {
 		if got := Command(c); strings.Contains(got, "HUNTER2") {
 			t.Errorf("%s -> %s", c, got)
