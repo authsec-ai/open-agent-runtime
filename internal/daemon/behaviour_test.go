@@ -288,3 +288,37 @@ func TestAttackAgentOutlivesItsParent(t *testing.T) {
 		t.Errorf("what its shell runs: %+v", r)
 	}
 }
+
+// Without eBPF there are no events: what a found attack agent starts is taken
+// from the next scan, and what it was already running from the scan that finds it.
+func TestAttackAgentWhenPolling(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = func(events.Record) {}
+	h.m.Seed(h.snap)
+	h.add(80, 1, "python3", "/usr/bin/python3", "python3", "hexstrike_server.py")
+	h.add(81, 80, "bash", "/usr/bin/bash", "bash")
+	h.add(82, 81, "nmap", "/usr/bin/nmap", "nmap", "10.0.0.1")
+	h.m.Reconcile(h.snap, true)
+	if r := h.rule(detect.RuleOffensiveTool); len(r) != 1 || r[0].PID != 82 || r[0].Agent.PID != 80 {
+		t.Fatalf("already running: %+v", r)
+	}
+	h.add(83, 81, "sqlmap", "/usr/bin/sqlmap", "sqlmap", "-u", "http://10.0.0.1")
+	h.add(84, 1, "nmap", "/usr/bin/nmap", "nmap", "10.0.0.2") // a person's
+	h.m.Reconcile(h.snap, true)
+	h.m.Reconcile(h.snap, true)
+	if r := h.rule(detect.RuleOffensiveTool); len(r) != 2 || r[1].PID != 83 || r[1].Agent.PID != 80 {
+		t.Errorf("started later: %+v", r)
+	}
+	if h.m.member[83] != 80 || h.m.member[84] != 0 {
+		t.Errorf("members: %v", h.m.member)
+	}
+	n := 0
+	for _, r := range h.recs {
+		if r.Type == events.Process && r.PID == 83 {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("logged %d times", n)
+	}
+}

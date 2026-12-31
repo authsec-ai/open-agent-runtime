@@ -49,6 +49,11 @@ func (m *Monitor) detectProcess(a *events.Agent, p *proc.Process) {
 	if d := attackAgentOf(p); d != nil && d.Severity == detect.High {
 		m.detection(d, a)
 	}
+	m.detectTool(a, p)
+}
+
+// detectTool reports an attack tool that runs for an agent.
+func (m *Monitor) detectTool(a *events.Agent, p *proc.Process) {
 	tool, ok := detect.OffensiveTool(p.Args)
 	if !ok && p.Comm != "" && len(p.Args) > 0 {
 		// A wrapper script or a link: the kernel's process name is the tool's.
@@ -153,8 +158,8 @@ func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process, snap *proc.S
 		followed = false
 		delete(m.member, pid)
 	}
+	var running []recognise.Child
 	if !followed && d.Severity == detect.High {
-		var running []recognise.Child
 		if snap != nil {
 			for _, c := range snap.Descendants(pid) {
 				if m.agents[m.member[c.PID]] == nil && c.User == p.User {
@@ -168,6 +173,9 @@ func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process, snap *proc.S
 		root = pid
 	}
 	m.detection(d, m.agents[root])
+	for _, c := range running { // tools that were started before it was found
+		m.detectTool(m.agents[root], snap.Procs[c.PID])
+	}
 }
 
 // containerDetections reports the containers of attack agents (the daemon

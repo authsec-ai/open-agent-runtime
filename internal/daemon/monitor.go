@@ -226,7 +226,9 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 			m.stop(pid, a)
 		}
 	}
+	recognised := map[int]bool{}
 	for _, a := range outerFirst(recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}), snap) {
+		recognised[a.PID] = true
 		if _, ok := m.agents[a.PID]; !ok {
 			m.start(a, "found by process scan")
 			continue
@@ -243,6 +245,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 		}
 	}
 	if polling {
+		m.adoptStarted(snap, recognised)
 		for _, c := range snap.Conns {
 			if root, ok := m.member[c.PID]; ok && !c.Listen && c.RemoteIP != nil {
 				m.network(root, c.PID, c.RemoteIP, c.RemotePort)
@@ -273,6 +276,35 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 	if m.deps.Detect {
 		m.shape.Sweep(now)
 		m.baseline.Tick(now)
+	}
+}
+
+// adoptStarted follows what the agents that were not recognised by name (those
+// a detection found) have started since the last scan. A program belongs to the
+// nearest agent above it.
+func (m *Monitor) adoptStarted(snap *proc.Snapshot, recognised map[int]bool) {
+	joined := map[int]int{}
+	for pid := range snap.Procs {
+		if _, ok := m.member[pid]; ok {
+			continue
+		}
+		for _, up := range snap.Ancestors(pid) {
+			if root, ok := m.member[up.PID]; ok {
+				if m.agents[root] != nil && !recognised[root] {
+					joined[pid] = root
+				}
+				break
+			}
+		}
+	}
+	pids := make([]int, 0, len(joined))
+	for pid := range joined {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		m.member[pid] = joined[pid]
+		m.process(joined[pid], snap.Procs[pid])
 	}
 }
 
