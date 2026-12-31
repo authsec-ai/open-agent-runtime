@@ -12,8 +12,11 @@ const (
 	sameCommand = `(?:[^|;&\n]|\\\n)*?`
 	// gap is the space between two arguments.
 	gap = `(?:\s|\\\n)`
-	// mongoShell is what tells the mongo shell from a host of that name.
-	mongoShell = `(?:-u|--(?:username|host|port|authenticationDatabase|eval)\b|["']?mongodb(?:\+srv)?://)`
+	// mongoShell is what tells the mongo shell from a host of that name. After
+	// the password --port does not: the server takes it too ("docker run
+	// --name mongo -p 1:1 mongo --port 1").
+	mongoShell = `(?:-u|--(?:username|host|authenticationDatabase|eval)\b|["']?mongodb(?:\+srv)?://)`
+	mongoPort  = `(?:--port\b|` + mongoShell + `)`
 )
 
 // commandSecrets are the places a shell command line carries a secret that
@@ -36,7 +39,7 @@ var commandSecrets = []struct {
 	{regexp.MustCompile(`(\bmongo(?:sh|dump|restore|export|import)(?:\s` + sameCommand + `)?\s-p` + gap + `*)` + shellWord), "${1}" + Redacted},
 	// The old shell is called what its server's host and container often are
 	// ("ssh mongo mkdir -p /data"): only beside something the shell takes.
-	{regexp.MustCompile(`(\bmongo(?:\s` + sameCommand + `)?\s` + mongoShell + sameCommand + `\s-p` + gap + `*)` + shellWord), "${1}" + Redacted},
+	{regexp.MustCompile(`(\bmongo(?:\s` + sameCommand + `)?\s` + mongoPort + sameCommand + `\s-p` + gap + `*)` + shellWord), "${1}" + Redacted},
 	{regexp.MustCompile(`(\bmongo(?:\s` + sameCommand + `)?\s-p` + gap + `*)` + shellWord + `(` + sameCommand + `\s` + mongoShell + `)`), "${1}" + Redacted + "${3}"},
 	{regexp.MustCompile(`(\s-pass(?:in|out)?\s+["']?pass:)[^\s"']+`), "${1}" + Redacted},
 	// curl -u "user:pass word", curl -sSu user:password

@@ -80,6 +80,16 @@ func TestHooksRefuseWhenPoliciesCannotBeRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	file := filepath.Join(dir, "claude-code.yaml")
+	if err := os.WriteFile(file, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, notes, _, err := claudeSettings(dir, "oar"); err != nil || !strings.Contains(strings.Join(notes, "\n"), "blocks every tool call") {
+		t.Errorf("claude settings with an unreadable policy: %v, %q", err, notes)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
 	for name, hook := range hooks {
 		if err := hook(io.Discard); err != nil {
 			t.Errorf("%s, no policy: %v", name, err)
