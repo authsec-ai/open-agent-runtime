@@ -77,7 +77,7 @@ func Start() (Sensor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load eBPF object: %w", err)
 	}
-	s := &linuxSensor{events: make(chan Event, 4096), dns: make(chan DNSAnswer, 256), dnsFD: -1, boot: bootWallTime()}
+	s := &linuxSensor{events: make(chan Event, 4096), dns: make(chan DNSAnswer, 256), dnsFD: -1, boot: BootWallTime()}
 	if err := spec.LoadAndAssign(&s.objs, nil); err != nil {
 		return nil, fmt.Errorf("%w: load programs: %v", ErrUnsupported, err)
 	}
@@ -115,6 +115,10 @@ func Start() (Sensor, error) {
 	go s.readEvents()
 	return s, nil
 }
+
+// TrackedMap is the kernel's set of followed processes (internal/tlstap
+// shares it).
+func (s *linuxSensor) TrackedMap() *ebpf.Map { return s.objs.Tracked }
 
 func (s *linuxSensor) Events() <-chan Event  { return s.events }
 func (s *linuxSensor) DNS() <-chan DNSAnswer { return s.dns }
@@ -200,9 +204,9 @@ func cstr(b []byte) string {
 	return string(b)
 }
 
-// bootWallTime is the wall-clock time the machine booted (event timestamps
+// BootWallTime is the wall-clock time the machine booted (event timestamps
 // are nanoseconds since boot, suspend included).
-func bootWallTime() time.Time {
+func BootWallTime() time.Time {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
 		return time.Now()

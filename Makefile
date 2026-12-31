@@ -26,7 +26,9 @@ bpf:
 	docker build -q -t open-agent-runtime-bpf -f build/bpf.Dockerfile build/ >/dev/null
 	docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR):/src open-agent-runtime-bpf \
 	  sh -c 'for o in internal/sensor/bpf/sensor internal/execguard/bpf/execguard internal/fileguard/bpf/fileguard; do \
-	    clang $(BPF_CFLAGS) -I/usr/include/x86_64-linux-gnu -I/usr/include/aarch64-linux-gnu -c $$o.c -o $$o.o && llvm-strip -g $$o.o || exit 1; done'
+	    clang $(BPF_CFLAGS) -I/usr/include/x86_64-linux-gnu -I/usr/include/aarch64-linux-gnu -c $$o.c -o $$o.o && llvm-strip -g $$o.o || exit 1; done && \
+	  for a in x86:amd64 arm64:arm64; do o=internal/tlstap/bpf/tls_$${a#*:}.o; \
+	    clang $(BPF_CFLAGS) -D__TARGET_ARCH_$${a%:*} -I/usr/include/x86_64-linux-gnu -I/usr/include/aarch64-linux-gnu -c internal/tlstap/bpf/tls.c -o $$o && llvm-strip -g $$o || exit 1; done'
 
 # Load the sensor for real (root in a privileged container) and check it.
 ebpf-test:
