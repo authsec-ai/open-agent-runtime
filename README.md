@@ -631,9 +631,44 @@ once for the first two.
 | `artex_present` | high | ARTEX, an autonomous AI penetration-testing agent, is here: by binary, variables, files, ports or containers, even when renamed |
 | `offensive_tool` | high | an agent started an attack tool: nmap, sqlmap, nuclei, ffuf, hydra, msfconsole and others |
 | `connection_fanout` | medium | an agent connected to 50 or more different destinations within a minute |
+| `possible_agent` | low | a process that is no known agent behaves like one (below) |
+| `behaviour_processes` | low | an agent started far more short-lived programs than it usually does |
+| `behaviour_files` | low | an agent opened far more files outside its project than it usually does |
+| `behaviour_credential` | medium | an agent used a credential file it had not used before |
 
 With `--quarantine-threats`, a high-severity detection quarantines the agent.
-`--no-detect` turns the rules off.
+`--no-detect` turns the rules off. The last four rules only report: none of
+them is high, and nothing is blocked. They need the daemon with eBPF (when it
+polls, it misses short-lived programs and sees no files).
+
+### Possible agents
+
+A process is reported as a possible agent when, within 30 minutes, it started
+at least 12 tools (shells, git, grep, compilers, curl and the like) of 4 or
+more kinds, in 4 or more different minutes over at least 5, most of which
+have ended; and it has an LLM key variable, runs an MCP server, or it or one
+of those tools connected to a model. Shells, terminals, tmux, sshd, init,
+container runtimes and editors are not reported, nor is anything run by a
+build tool, CI runner, cron, git, a file watcher, a monitoring or
+configuration agent, or a language server. It is not followed as an agent, so
+no policy applies to it.
+
+### Behaviour baseline
+
+For each agent and user the daemon learns what is usual, for at least 7 days
+(`--baseline-learning`), on at least 3 of them and with 6 hours of activity.
+Then, in 10 minutes, it reports more than 3 times the usual busiest 10 minutes,
+and never under 60 short-lived programs or 40 files outside the project. The
+project is the git project, or folder, the agent works in; `/tmp` does not
+count, and an agent working in the home folder has no file count. A credential
+file not used while learning is reported each time (at most hourly) until it
+has been reported on 3 days. What is usual can grow to at most twice what was
+learnt, and 10 minutes over the limit are never learnt from.
+
+The baseline is `baseline.json` beside `state.json`. Deleting it, with the
+service stopped, starts learning again. Whatever an agent does while it is
+being learnt is taken as usual, and an agent running as the same user as a
+daemon without root can change the file.
 
 ## Logs and SIEM
 
@@ -765,6 +800,7 @@ program as an enrolled AuthSec host collector. See
 | `/etc/claude-code/managed-settings.d/50-authsec.json` | the Claude Code hook |
 | `/var/lib/authsec/events.jsonl` | event log, mode 0600 |
 | `/var/lib/authsec/state.json` | quarantines, `run --enforce` registrations and other state that survives restarts |
+| `/var/lib/authsec/baseline.json` | what is usual for each agent (names of credential files), mode 0600 |
 | `/var/lib/authsec/console-policies/` | policies from the console |
 | `/run/authsec/control.sock` | how the commands talk to the service |
 
