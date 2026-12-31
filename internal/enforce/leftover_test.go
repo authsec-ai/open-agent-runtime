@@ -3,6 +3,7 @@ package enforce
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -205,42 +206,76 @@ func TestRunningAgentTakesItsGroupBack(t *testing.T) {
 	})
 }
 
-// A policy file that is broken when the daemon starts lifts nothing from an
-// agent that was under it, until the file is usable again.
-func TestRunningAgentStaysHeldWhenThePolicyBreaks(t *testing.T) {
-	broken := strings.Replace(gooseEnforce, "mode: enforce", "mode: nonsense", 1)
-	monitor := strings.Replace(gooseEnforce, "mode: enforce", "mode: monitor", 1)
-	ends(t, func(t *testing.T, end func(*Engine)) {
-		m := newMachine(t)
-		e := m.daemon(t, gooseEnforce)
+// A policy file that is broken when the daemon starts changes nothing: the last
+// usable version goes on.
+func TestLastUsablePolicySurvivesARestart(t *testing.T) {
+	mode := func(m string) string { return strings.Replace(gooseEnforce, "mode: enforce", "mode: "+m, 1) }
+	broken, monitor := mode("nonsense"), mode("monitor")
+	any := `apiVersion: authsec.ai/v1
+kind: AgentPolicy
+agent: {id: "*"}
+mode: enforce
+network: {default: allow}
+`
+	start := func(m *machine, t *testing.T, docs ...string) *Engine {
+		e := m.daemon(t, docs...)
 		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
-		for i := 0; i < 2; i++ { // also after a second restart
-			end(e)
-			e = m.daemon(t, broken)
-			e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
-			e.SetPolicies(setOf(t, broken))
-			heldBy(t, "broken", e, 10, "goose")
-			if r := rulesOf(e, m.cg.in[10]); r == nil || !r.Quarantine {
-				t.Errorf("rules: %+v", r)
+		return e
+	}
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		for _, def := range [][]string{nil, {any}, {strings.Replace(any, "mode: enforce", "mode: monitor", 1)}} {
+			m := newMachine(t)
+			e := start(m, t, append(def, gooseEnforce)...)
+			want := rulesOf(e, m.cg.in[10])
+			for i := 0; i < 2; i++ { // also after a second restart
+				end(e)
+				e = start(m, t, append(def, broken)...)
+				if got := rulesOf(e, m.cg.in[10]); want == nil || got == nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("rules %+v, want %+v", got, want)
+				}
+				if on, p := e.Enforcing(10, "goose"); !on || p == nil {
+					t.Error("not enforced")
+				}
 			}
-		}
-		e.SetPolicies(setOf(t, monitor))
-		heldBy(t, "monitor", e, 10, "")
-		e.SetPolicies(setOf(t, gooseEnforce))
-		heldBy(t, "enforcing again", e, 10, "goose")
-		if r := rulesOf(e, m.cg.in[10]); r == nil || r.Quarantine {
-			t.Errorf("rules: %+v", r)
+			e.SetPolicies(setOf(t, monitor))
+			heldBy(t, "monitor", e, 10, "")
+			end(e)
+			heldBy(t, "monitor before it broke", start(m, t, append(def[:len(def):len(def)], broken)...), 10, "")
 		}
 
-		// One that was never enforced is not held.
+		// Removed, then broken: the removed version does not come back.
+		m := newMachine(t)
+		end(start(m, t, gooseEnforce))
+		end(start(m, t))
+		heldBy(t, "removed before it broke", start(m, t, broken), 10, "")
+
+		// A release lifts a quarantine of an agent that is only watched.
 		m = newMachine(t)
-		e = m.daemon(t, monitor)
-		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		e := start(m, t, monitor)
+		if _, err := e.Quarantine("goose", 0); err != nil {
+			t.Fatal(err)
+		}
 		end(e)
-		e = m.daemon(t, broken)
-		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
-		heldBy(t, "never enforced", e, 10, "")
+		e = start(m, t, broken)
+		if _, err := e.Release("goose", 0); err != nil {
+			t.Fatal(err)
+		}
+		heldBy(t, "released", e, 10, "")
 	})
+}
+
+// Every field of a policy comes back from the state file.
+func TestSavedPolicyIsWhole(t *testing.T) {
+	m := newMachine(t)
+	doc := gooseEnforce + `filesystem: {read_write: ["{project}"], read_only: ["{home}/x"], deny: ["{home}/.ssh"]}
+commands: {default: deny, allow: ["git *"], ask: ["git push*"], deny: ["sudo *"]}
+programs: {mode: rehearse, allow: ["/usr/bin/**"]}
+mcp_servers: {default: deny, allow: [github]}
+`
+	want := m.daemon(t, doc).Policy("goose")
+	if got := m.daemon(t, strings.Replace(doc, "mode: enforce", "mode: x", 1)).Policy("goose"); got == nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
 }
 
 // An agent with a group of its own inside another's keeps the outer policy.

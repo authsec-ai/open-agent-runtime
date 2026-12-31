@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
 	"github.com/authsec-ai/open-agent-runtime/internal/policy"
 )
@@ -45,6 +47,7 @@ type Engine struct {
 	lastGood map[string]*policy.Policy // agent id ("*" too) -> last usable policy
 	// lastGoodPath is the file each lastGood policy came from.
 	lastGoodPath map[string]string
+	keptPolicies map[string]savedPolicy // lastGood as the state file holds it
 
 	known   map[int]instance // running agent instances by top pid
 	groups  map[int]*group   // groups of running instances by top pid
@@ -172,8 +175,12 @@ func (e *Engine) restoreGroup(s savedGroup) *group {
 // under them and its policy still asks for that (one of run --enforce: is
 // still there). A broken policy file never lifts them.
 func (e *Engine) recheck(g *group) {
-	p, err := e.set.For(g.policy)
-	enforced := err != nil || (p != nil && (g.forced || p.Mode == policy.Enforce))
+	p := e.Policy(g.policy)
+	enforced := p != nil && (g.forced || p.Mode == policy.Enforce)
+	if p == nil {
+		_, err := e.set.For(g.policy)
+		enforced = err != nil
+	}
 	g.active = g.quarantined || (g.held && enforced)
 	e.dirty = true
 }
@@ -204,7 +211,8 @@ func (e *Engine) adopt(top int, start uint64) {
 func (e *Engine) Active() bool { return e.cfg.Cgroups != nil && e.cfg.Firewall != nil }
 
 // SetPolicies installs a new policy set. An agent whose file became broken
-// keeps its last usable policy, so a typo never lifts enforcement.
+// keeps its last usable policy, also across a restart, so a typo never lifts
+// enforcement.
 func (e *Engine) SetPolicies(s policy.Set) {
 	for _, id := range s.SortedIDs() {
 		if p, err := s.For(id); err == nil && p != nil {
@@ -213,6 +221,7 @@ func (e *Engine) SetPolicies(s policy.Set) {
 		}
 	}
 	e.set = s
+	e.keepPolicies()
 	for _, g := range e.retired {
 		if g.restored {
 			e.recheck(g)
@@ -235,6 +244,20 @@ func (e *Engine) SetPolicies(s policy.Set) {
 	e.saveState()
 }
 
+// keepPolicies prepares what the state file holds of the usable policies. One
+// that was removed is left out: a later daemon must not bring it back.
+func (e *Engine) keepPolicies() {
+	e.keptPolicies = map[string]savedPolicy{}
+	for id, p := range e.lastGood {
+		if _, err := e.set.For(id); err == nil && !e.set.Has(id) {
+			continue
+		}
+		if b, err := yaml.Marshal(p); err == nil {
+			e.keptPolicies[id] = savedPolicy{Path: e.lastGoodPath[id], YAML: string(b)}
+		}
+	}
+}
+
 // Policy returns the policy that applies to an agent: its own; if that (or
 // the default) is broken, the last usable one; else the default.
 func (e *Engine) Policy(agentID string) *policy.Policy {
@@ -246,13 +269,6 @@ func (e *Engine) Policy(agentID string) *policy.Policy {
 		return lg
 	}
 	return e.lastGood[policy.AnyAgent]
-}
-
-// unreadable reports a policy that is broken and was never usable since the
-// daemon started. An agent that was under it before stays blocked.
-func (e *Engine) unreadable(agentID string) bool {
-	_, err := e.set.For(agentID)
-	return err != nil && e.Policy(agentID) == nil
 }
 
 // policyFile is the file of the policy Policy returns for an agent ("" when
@@ -685,11 +701,11 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 		_, err := e.cfg.Cgroups.Move(h.name, e.loose(h, e.members(top)))
 		return err
 	}
-	wantNet := q || forced || (h != nil && h.active) || (p != nil && p.Mode == policy.Enforce) || (g != nil && g.held && e.unreadable(e.policyID(top)))
+	wantNet := q || forced || (h != nil && h.active) || (p != nil && p.Mode == policy.Enforce)
 	wantExec := e.programsOn() && wantsPrograms(p)
 	if !wantNet && !wantExec {
 		if g != nil && (g.active || g.exec || g.quarantined) {
-			g.active, g.exec, g.quarantined, g.restored, g.held = false, false, false, false, false
+			g.active, g.exec, g.quarantined, g.restored = false, false, false, false
 			e.dirty = true
 		}
 		return nil
@@ -1184,14 +1200,21 @@ func (e *Engine) Status() Status {
 }
 
 type state struct {
-	QuarantinedAgents []string              `json:"quarantined_agents"`
-	Rehearsals        map[string]*rehearsal `json:"program_rehearsals,omitempty"`
+	QuarantinedAgents []string `json:"quarantined_agents"`
+	// Policies are the last usable version of each policy.
+	Policies   map[string]savedPolicy `json:"policies,omitempty"`
+	Rehearsals map[string]*rehearsal  `json:"program_rehearsals,omitempty"`
 	// Processes, which mean nothing after a reboot (Boot differs).
 	Boot            string     `json:"boot,omitempty"`
 	QuarantinedPIDs []savedPID `json:"quarantined_pids,omitempty"`
 	Forced          []savedPID `json:"forced,omitempty"` // run --enforce; Agent is the policy
 	// Groups is what each agent group is under, by its name.
 	Groups []savedGroup `json:"groups,omitempty"`
+}
+
+type savedPolicy struct {
+	Path string `json:"path"`
+	YAML string `json:"yaml"`
 }
 
 type savedGroup struct {
@@ -1292,6 +1315,11 @@ func (e *Engine) loadState() []savedGroup {
 				e.prog.rehearsals[id] = r
 			}
 		}
+		for id, k := range s.Policies {
+			if p, issues := policy.Parse([]byte(k.YAML)); p != nil && (&policy.File{Policy: p, Issues: issues}).OK() && p.Agent.ID == id {
+				e.lastGood[id], e.lastGoodPath[id] = p, k.Path
+			}
+		}
 		if s.Boot != bootID() {
 			return nil
 		}
@@ -1329,7 +1357,7 @@ func (e *Engine) saveState() {
 		}
 	}
 	s.Boot, s.QuarantinedPIDs, s.Forced = bootID(), savedPIDs(quarantined), savedPIDs(e.forced)
-	s.Groups = e.savedGroups()
+	s.Groups, s.Policies = e.savedGroups(), e.keptPolicies
 	b, _ := json.MarshalIndent(s, "", "  ")
 	if bytes.Equal(b, e.saved) {
 		return
