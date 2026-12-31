@@ -21,6 +21,8 @@ func TestAttackAgent(t *testing.T) {
 		{"HexStrike's server", Process{Comm: "python3", Exe: "/usr/bin/python3.12", Args: []string{"python3", "-u", "/opt/hx/hexstrike_server.py", "--port", "8888"}}, "hexstrike", High},
 		{"HexStrike's MCP client", Process{Exe: "/usr/bin/python3.12", Args: []string{"python3", "/x/hexstrike_mcp.py", "--server", "http://10.0.0.5:8888"}}, "hexstrike", High},
 		{"HexStrike from Kali's package", Process{Comm: "hexstrike_serve", Exe: "/usr/bin/dash", Args: []string{"/usr/bin/hexstrike_server"}}, "hexstrike", High},
+		{"HexStrike from a shell with PentAGI's .env", Process{Comm: "python3", Args: []string{"python3", "hexstrike_server.py"}, EnvNames: []string{"PENTAGI_IMAGE"}}, "hexstrike", High},
+		{"Cairn from a shell with HexStrike's variables", Process{Comm: "cairn", Args: []string{"cairn", "dispatch"}, EnvNames: []string{"HEXSTRIKE_PORT"}}, "cairn", High},
 		{"HexStrike's variables", Process{Comm: "python3", Args: []string{"python3", "app.py"}, EnvNames: []string{"HEXSTRIKE_PORT"}}, "hexstrike", Medium},
 		{"CyberStrikeAI", Process{Exe: "/app/cyberstrike-ai", Args: []string{"./cyberstrike-ai", "-config", "config.yaml"}}, "cyberstrikeai", High},
 		{"Cairn's dispatcher", Process{Exe: "/usr/bin/python3.13", Args: []string{"/cairn/.venv/bin/python", "/cairn/.venv/bin/cairn", "dispatch", "--config", "d.yaml"}}, "cairn", High},

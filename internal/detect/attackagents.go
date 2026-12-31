@@ -66,16 +66,24 @@ var attackAgents = []attackAgent{
 }
 
 // AttackAgent reports a known AI attack agent (other than ARTEX) in one
-// process, or nil. It looks at names only and touches no file.
+// process, or nil. It looks at names only and touches no file. The most severe
+// sign counts: a variable of one, inherited from the shell, must not hide that
+// the process is another.
 func AttackAgent(p Process) *Detection {
+	var found *Detection
 	for i := range attackAgents {
 		f := &attackAgents[i]
-		if sev, ev := f.process(p); sev != "" {
-			return &Detection{Rule: RuleAttackAgent, Severity: sev, Title: f.name + " is running",
-				PID: p.PID, AgentID: f.id, Name: f.name, Evidence: ev}
+		sev, ev := f.process(p)
+		if sev == "" || (found != nil && sev != High) {
+			continue
+		}
+		found = &Detection{Rule: RuleAttackAgent, Severity: sev, Title: f.name + " is running",
+			PID: p.PID, AgentID: f.id, Name: f.name, Evidence: ev}
+		if sev == High {
+			break
 		}
 	}
-	return nil
+	return found
 }
 
 func (f *attackAgent) process(p Process) (sev string, ev []string) {

@@ -130,8 +130,10 @@ func (m *Monitor) sweepAttackAgents(snap *proc.Snapshot) {
 func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process) {
 	pid := p.PID
 	root, followed := m.member[pid]
-	if followed && m.agents[root] != nil && m.agents[root].User != "" && p.User != "" && m.agents[root].User != p.User {
-		followed = false // a reused pid of another user: not the agent's process
+	if a := m.agents[root]; followed && (a == nil || (a.User != "" && p.User != "" && a.User != p.User)) {
+		// The agent it belonged to ended, or a reused pid of another user:
+		// not (or no longer) the agent's process.
+		followed = false
 		delete(m.member, pid)
 	}
 	if !followed && d.Severity == detect.High {

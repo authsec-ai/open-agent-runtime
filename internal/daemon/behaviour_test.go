@@ -243,3 +243,31 @@ func TestAttackAgentSeverityInSweep(t *testing.T) {
 		t.Errorf("renamed ARTEX: %+v", a)
 	}
 }
+
+// What an attack agent leaves running is followed itself once the agent ended.
+func TestAttackAgentOutlivesItsParent(t *testing.T) {
+	h := behaviourHarness(t, "")
+	var threats []int
+	h.m.deps.OnThreat = func(r events.Record) {
+		if r.Agent != nil {
+			threats = append(threats, r.Agent.PID)
+		}
+	}
+	h.m.Seed(h.snap)
+	server := []string{"python3", "hexstrike_server.py"}
+	h.add(80, 1, "python3", "/usr/bin/python3", server...)
+	h.m.Reconcile(h.snap, false)
+	h.add(81, 80, "python3", "/usr/bin/python3", server...)
+	h.m.Handle(sensor.Event{Type: sensor.Fork, PID: 81, PPID: 80})
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[80] == nil || h.m.agents[81] != nil {
+		t.Fatalf("agents followed: %v", h.m.agents)
+	}
+	h.m.Handle(sensor.Event{Type: sensor.Exit, PID: 80})
+	delete(h.snap.Procs, 80)
+	h.snap.Procs[81].PPID = 1
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[81] == nil || fmt.Sprint(threats) != "[80 81]" {
+		t.Errorf("agents followed: %v, quarantine asked for %v", h.m.agents, threats)
+	}
+}
