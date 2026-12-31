@@ -23,7 +23,7 @@ sudo open-agent-runtime enforce reload
 curl https://<denied host>          # from inside the agent: blocked, logged
 sudo open-agent-runtime quarantine claude-code   # frozen, no network
 sudo open-agent-runtime release claude-code
-open-agent-runtime run --enforce -- claude # re-run confined: files and ports by Landlock (Ubuntu 24.04+: add --isolate off)
+open-agent-runtime run --enforce -- claude # re-run confined: files and ports by Landlock
 sudo open-agent-runtime enforce claude install   # Claude Code hook: every tool call checked
 ```
 
@@ -42,7 +42,6 @@ sudo open-agent-runtime enforce claude install   # Claude Code hook: every tool 
 
 ```sh
 sudo open-agent-runtime daemon install --quarantine-threats --siem syslog+tls://siem:6514
-sudo systemctl restart open-agent-runtime   # a running service keeps its old options until then
 open-agent-runtime detect                  # start ARTEX (or nmap from an agent): detected
 sudo open-agent-runtime logs --since 1h --format cef
 ```
