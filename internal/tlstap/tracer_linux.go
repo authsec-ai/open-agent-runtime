@@ -51,7 +51,7 @@ func (o *objects) close() {
 const (
 	maxProbed  = 128     // processes
 	maxFiles   = 512     // files whose symbols are remembered
-	maxELF     = 1 << 29 // larger files are not read
+	maxELF     = 1 << 28 // larger files are not read
 	soon       = 250 * time.Millisecond
 	soonFor    = 5 * time.Second
 	later      = 5 * time.Second
@@ -78,7 +78,6 @@ type tracer struct {
 	done    chan struct{}
 	wg      sync.WaitGroup
 	once    sync.Once
-	release string
 
 	mu  sync.Mutex // tap
 	tap *Tap
@@ -94,6 +93,13 @@ func Start(s sensor.Sensor) (Source, error) {
 	m, ok := s.(interface{ TrackedMap() *ebpf.Map })
 	if !ok {
 		return nil, errors.New("reading tool calls needs the eBPF sensor")
+	}
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return nil, err
+	}
+	if release := unix.ByteSliceToString(u.Release[:]); retprobeUnsafe(runtime.GOARCH, release) {
+		return nil, fmt.Errorf("on x86-64 kernel %s a return probe may kill a sandboxed process (fixed in 6.14)", release)
 	}
 	object, err := programs.ReadFile("bpf/tls_" + runtime.GOARCH + ".o")
 	if err != nil {
@@ -111,10 +117,6 @@ func Start(s sensor.Sensor) (Source, error) {
 	if t.rd, err = ringbuf.NewReader(t.objs.Events); err != nil {
 		t.objs.close()
 		return nil, fmt.Errorf("TLS ring buffer: %w", err)
-	}
-	var u unix.Utsname
-	if unix.Uname(&u) == nil {
-		t.release = unix.ByteSliceToString(u.Release[:])
 	}
 	t.tap = NewTap(func(e Event) {
 		select {

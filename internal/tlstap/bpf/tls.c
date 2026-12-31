@@ -12,6 +12,11 @@
 // Everything else stays in the process. Processes outside the sensor's
 // tracked set are ignored.
 //
+// Probes attached for several processes to one file may each run when one of
+// them hits it (kernels differ). That does no harm: a repeated write restarts
+// the same request, and the first return probe takes the pending read, or the
+// first SSL_free the mark, so the others find nothing.
+//
 // Built once per architecture (the argument registers differ):
 // tls_amd64.o and tls_arm64.o.
 
