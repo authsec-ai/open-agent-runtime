@@ -418,7 +418,7 @@ func (m *Monitor) exec(ev sensor.Event) {
 		m.startProcess(p, sig, why)
 	} else if m.shape != nil {
 		if d := attackAgentOf(p); d != nil && d.Severity == detect.High {
-			m.attackAgent(d, p) // at once; the sweep finds the rest
+			m.attackAgent(d, p, nil) // at once; the sweep finds the rest
 			return
 		}
 		m.spawned(p, ev)

@@ -244,7 +244,8 @@ func TestAttackAgentSeverityInSweep(t *testing.T) {
 	}
 }
 
-// What an attack agent leaves running is followed itself once the agent ended.
+// What an attack agent leaves running is followed itself once the agent ended,
+// with what it runs, and quarantine is asked for it too.
 func TestAttackAgentOutlivesItsParent(t *testing.T) {
 	h := behaviourHarness(t, "")
 	var threats []int
@@ -254,11 +255,14 @@ func TestAttackAgentOutlivesItsParent(t *testing.T) {
 		}
 	}
 	h.m.Seed(h.snap)
-	server := []string{"python3", "hexstrike_server.py"}
-	h.add(80, 1, "python3", "/usr/bin/python3", server...)
-	h.m.Reconcile(h.snap, false)
-	h.add(81, 80, "python3", "/usr/bin/python3", server...)
-	h.m.Handle(sensor.Event{Type: sensor.Fork, PID: 81, PPID: 80})
+	start := func(pid, ppid int, comm string, args ...string) {
+		h.m.Handle(sensor.Event{Type: sensor.Fork, PID: pid, PPID: ppid})
+		h.add(pid, ppid, comm, "/usr/bin/"+comm, args...)
+		h.m.Handle(sensor.Event{Type: sensor.Exec, PID: pid, PPID: ppid, Comm: comm, Path: "/usr/bin/" + comm})
+	}
+	start(80, 1, "python3", "python3", "hexstrike_server.py")
+	start(81, 80, "python3", "python3", "hexstrike_server.py")
+	start(82, 81, "bash", "bash")
 	h.m.Reconcile(h.snap, false)
 	if h.m.agents[80] == nil || h.m.agents[81] != nil {
 		t.Fatalf("agents followed: %v", h.m.agents)
@@ -267,7 +271,20 @@ func TestAttackAgentOutlivesItsParent(t *testing.T) {
 	delete(h.snap.Procs, 80)
 	h.snap.Procs[81].PPID = 1
 	h.m.Reconcile(h.snap, false)
-	if h.m.agents[81] == nil || fmt.Sprint(threats) != "[80 81]" {
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[81] == nil || h.m.agents[82] != nil || fmt.Sprint(threats) != "[80 80 81]" {
 		t.Errorf("agents followed: %v, quarantine asked for %v", h.m.agents, threats)
+	}
+	// Found by one scan, one inside the other: the outer one's.
+	h.add(90, 1, "python3", "/usr/bin/python3", "python3", "hexstrike_server.py")
+	h.add(89, 90, "bash", "/usr/bin/bash", "bash")
+	h.add(88, 89, "cairn", "/usr/bin/cairn", "cairn", "dispatch")
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[90] == nil || h.m.agents[88] != nil || h.m.member[88] != 90 {
+		t.Errorf("nested: agents followed: %v", h.m.agents)
+	}
+	start(83, 82, "nmap", "nmap", "10.0.0.0/8")
+	if r := h.rule(detect.RuleOffensiveTool); len(r) != 1 || r[0].Agent.PID != 81 {
+		t.Errorf("what its shell runs: %+v", r)
 	}
 }

@@ -101,13 +101,15 @@ func TestToolsOfAttackAgents(t *testing.T) {
 
 func TestCovered(t *testing.T) {
 	d := func(id, sev string) *Detection { return &Detection{AgentID: id, Severity: sev} }
-	// 1 <- 10 <- 11 <- 12, and 20 <- 21 <- 22
-	ppid := map[int]int{10: 1, 11: 10, 12: 11, 20: 1, 21: 20, 22: 21}
+	// 1 <- 10 <- 11 <- 12, 20 <- 21 <- 22, 30 <- 31 and 40 <- 41 <- 42
+	ppid := map[int]int{10: 1, 11: 10, 12: 11, 20: 1, 21: 20, 22: 21, 30: 1, 31: 30, 40: 1, 41: 40, 42: 41}
 	found := map[int]*Detection{
 		10: d("a", High), 11: d("a", Medium), 12: d("a", High),
 		20: d("a", Medium), 21: d("a", High), 22: d("b", High),
+		30: d("a", High), 31: d("b", Medium), 40: d("a", Medium), 41: d("b", Medium), 42: d("a", Medium),
 	}
-	for pid, want := range map[int]bool{10: false, 11: true, 12: true, 20: false, 21: false, 22: false} {
+	for pid, want := range map[int]bool{10: false, 11: true, 12: true, 20: false, 21: false, 22: false,
+		31: true, 41: false, 42: true} {
 		if got := Covered(pid, found, func(p int) int { return ppid[p] }); got != want {
 			t.Errorf("%d: %v, want %v", pid, got, want)
 		}

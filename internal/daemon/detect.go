@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +24,11 @@ func (m *Monitor) detection(d *detect.Detection, a *events.Agent) {
 	if d == nil {
 		return
 	}
-	if !m.once("x|"+d.Rule+"|"+strconv.Itoa(d.PID)+"|"+d.Key+"|"+d.Severity, detectionWindow) {
+	of := 0
+	if a != nil {
+		of = a.PID // reported again when it is another agent's: that one may have to be quarantined
+	}
+	if !m.once(fmt.Sprintf("x|%s|%d|%s|%s|%d", d.Rule, d.PID, d.Key, d.Severity, of), detectionWindow) {
 		return
 	}
 	r := events.Record{Time: m.deps.Now(), Type: events.Detection, Rule: d.Rule, Severity: d.Severity, Agent: a,
@@ -114,20 +120,31 @@ func (m *Monitor) sweepAttackAgents(snap *proc.Snapshot) {
 		}
 		return 0
 	}
-	for pid, d := range found {
+	pids := make([]int, 0, len(found))
+	for pid := range found {
+		pids = append(pids, pid)
+	}
+	// Outer ones first: what they run is theirs.
+	sort.Slice(pids, func(i, j int) bool {
+		a, b := len(snap.Ancestors(pids[i])), len(snap.Ancestors(pids[j]))
+		return a < b || (a == b && pids[i] < pids[j])
+	})
+	for _, pid := range pids {
+		d := found[pid]
 		// Its own children inherit its variables: report the top one,
 		// and a child only when it is more severe.
 		if detect.Covered(pid, found, parent) {
 			continue
 		}
-		m.attackAgent(d, snap.Procs[pid])
+		m.attackAgent(d, snap.Procs[pid], snap)
 	}
 }
 
 // attackAgent reports an attack agent. One found for certain is followed as
 // an agent; inside another agent (HexStrike as its MCP server) the
-// detection is that agent's.
-func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process) {
+// detection is that agent's. snap (nil: it was just started) has what it is
+// already running.
+func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process, snap *proc.Snapshot) {
 	pid := p.PID
 	root, followed := m.member[pid]
 	if a := m.agents[root]; followed && (a == nil || (a.User != "" && p.User != "" && a.User != p.User)) {
@@ -137,9 +154,17 @@ func (m *Monitor) attackAgent(d *detect.Detection, p *proc.Process) {
 		delete(m.member, pid)
 	}
 	if !followed && d.Severity == detect.High {
+		var running []recognise.Child
+		if snap != nil {
+			for _, c := range snap.Descendants(pid) {
+				if m.agents[m.member[c.PID]] == nil && c.User == p.User {
+					running = append(running, recognise.Child{PID: c.PID})
+				}
+			}
+		}
 		m.start(recognise.Agent{ID: d.AgentID, Name: d.Name, Role: recognise.RoleAgent,
 			Confidence: recognise.Known, Threat: true, PID: pid, User: p.User, Exe: p.Exe, Args: recognise.ScrubArgs(p.Args),
-			Started: p.Started, Evidence: d.Evidence}, foundByDetection)
+			Started: p.Started, Evidence: d.Evidence, Children: running}, foundByDetection)
 		root = pid
 	}
 	m.detection(d, m.agents[root])

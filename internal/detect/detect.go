@@ -47,17 +47,18 @@ type Detection struct {
 }
 
 // Covered reports whether the detection of process pid may be left out: one
-// of its unbroken line of parents found for the same agent is at least as
-// severe. A child that is more severe than what is reported above it counts.
+// of its unbroken line of parents found is for the same agent and at least as
+// severe, or is certainly an attack agent and passes its variables on. A child
+// that is more severe than what is reported above it counts.
 func Covered(pid int, found map[int]*Detection, parent func(int) int) bool {
 	rank := map[string]int{High: 2, Medium: 1, Low: 0}
 	d := found[pid]
 	for i, at := 0, parent(pid); i < len(found) && at != pid; i, at = i+1, parent(at) {
 		a := found[at]
-		if a == nil || a.AgentID != d.AgentID {
+		if a == nil {
 			return false
 		}
-		if rank[a.Severity] >= rank[d.Severity] {
+		if rank[a.Severity] > rank[d.Severity] || (a.AgentID == d.AgentID && a.Severity == d.Severity) {
 			return true
 		}
 	}
