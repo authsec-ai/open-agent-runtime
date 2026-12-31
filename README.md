@@ -672,6 +672,15 @@ service stopped, starts learning again. Whatever an agent does while it is
 being learnt is taken as usual, and an agent running as the same user as a
 daemon without root can change the file.
 
+## Link tool calls to what agents do
+
+`daemon --link-tool-calls` (off by default, Linux) reads the names of the tools
+a model asks an agent for, from the agent's OpenSSL, and marks the programs,
+files and connections that follow. Prompts and tool arguments are never kept.
+It does not see Claude Code's native binary, Codex, Go programs or HTTP/2, and
+its kernel side is not yet tested on a kernel: see
+[docs/notes/tool-call-link.md](docs/notes/tool-call-link.md).
+
 ## Logs and SIEM
 
 ```sh
@@ -688,7 +697,7 @@ Dec 31 08:04:27  detection  high offensive_tool  Goose  Goose ran the offensive 
 
 The log is JSON lines, readable only by its owner, rotated at 50 MiB with three
 old files kept. Record types: `agent_started`, `agent_stopped`, `process`,
-`network`, `file`, `tool_call`, `decision`, `detection`, `sensor`.
+`network`, `file`, `tool_call`, `tool_request`, `decision`, `detection`, `sensor`.
 
 To forward records as they happen, give the service one or more targets:
 
