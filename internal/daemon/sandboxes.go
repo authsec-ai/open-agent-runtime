@@ -105,6 +105,16 @@ func (r *sandboxRegistry) prune(now time.Time) []events.Record {
 	return out
 }
 
+// runs reports whether a user has a running sandbox for an agent.
+func (r *sandboxRegistry) runs(agentID string, uid int) bool {
+	for _, e := range r.byName {
+		if e.uid == uid && e.s.Agent == agentID {
+			return true
+		}
+	}
+	return false
+}
+
 // list is what the console is told, by name.
 func (r *sandboxRegistry) list() []control.Sandbox {
 	out := make([]control.Sandbox, 0, len(r.byName))

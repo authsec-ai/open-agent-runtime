@@ -559,3 +559,46 @@ mcp_servers: {default: deny}
 		t.Errorf("read of the denied folder by its real path: %+v", d)
 	}
 }
+
+// A process stays held by its group after its agent has exited, when only
+// the kernel's cgroup still says where it belongs.
+func TestHeldFollowsTheCgroup(t *testing.T) {
+	cg, fw := newFakeCG(), &fakeFW{}
+	in := map[int]string{}
+	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw, GroupOf: func(pid int) string { return in[pid] }})
+	e.SetPolicies(setOf(t, gooseEnforce, codexMonitor))
+	e.AgentStarted(events.Agent{ID: "goose", PID: 100}, nil)
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, nil)
+	in[101] = "goose-100"
+	for _, pid := range []int{100, 101} {
+		if id, network, held := e.Held(pid); !held || !network || id != "goose" {
+			t.Errorf("pid %d: %q %v %v", pid, id, network, held)
+		}
+	}
+	if _, _, held := e.Held(200); held {
+		t.Error("a monitored agent counts as held")
+	}
+	cg.busy["goose-100"] = true
+	e.AgentStopped(100)
+	if id, _, held := e.Held(101); !held || id != "goose" {
+		t.Errorf("a leftover process is free of its policy: %q %v", id, held)
+	}
+	if _, _, held := e.Held(999); held {
+		t.Error("an unrelated process counts as held")
+	}
+}
+
+func TestGroupInProcCgroup(t *testing.T) {
+	for in, want := range map[string]string{
+		"0::/authsec/goose-100\n":              "goose-100",
+		"0::/authsec/goose-100/own/child\n":    "goose-100",
+		"1:name=systemd:/x\n0::/authsec/a-1\n": "a-1",
+		"0::/user.slice/authsec/goose-100\n":   "",
+		"0::/authsec\n":                        "",
+		"":                                     "",
+	} {
+		if got := groupIn(in); got != want {
+			t.Errorf("groupIn(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

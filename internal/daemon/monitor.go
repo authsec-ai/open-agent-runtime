@@ -137,6 +137,25 @@ func (m *Monitor) Members(top int) []int {
 	return out
 }
 
+// Inside reports whether a process is the agent named by id, or was started
+// by it. Agents can be nested: every agent above the process counts.
+func (m *Monitor) Inside(pid int, id string) bool {
+	if a := m.agents[m.member[pid]]; a != nil && a.ID == id {
+		return true
+	}
+	for i := 0; i < 64 && pid > 1; i++ {
+		if a := m.agents[pid]; a != nil && a.ID == id {
+			return true
+		}
+		p, ok := m.deps.Get(pid)
+		if !ok || p == nil {
+			return false
+		}
+		pid = p.PPID
+	}
+	return false
+}
+
 // Seed records the agents running now.
 func (m *Monitor) Seed(snap *proc.Snapshot) {
 	for _, a := range recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}) {

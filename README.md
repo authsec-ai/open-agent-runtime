@@ -466,6 +466,9 @@ open-agent-runtime run --enforce --dry-run -- claude   # show what would apply
 open-agent-runtime run --enforce -- claude
 ```
 
+An agent already under a policy cannot start itself, or another agent, under a
+different one: only root can change the policy of a running process.
+
 The policy is enforced here even if its file says `monitor`. Run it from a
 project directory; the home directory itself is refused. The agent can use the
 policy's paths, its own state folders, and system paths read-only.
@@ -736,6 +739,10 @@ model API hosts and the policy's hosts in DNS.
   Claude Code, a denied command is also killed just after it starts, not
   before. To be sure a binary cannot run, use `programs`.
 - Root can stop the service. An agent that has root is not contained.
+- Any local process can report a decision to the log. The log marks a report
+  `not verified`, and never as blocked, unless it comes from inside the agent it
+  names or from the user running that agent's sandbox. An agent can still
+  misreport its own Claude Code decisions.
 
 More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.md).
 

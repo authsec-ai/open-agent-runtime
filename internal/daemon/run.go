@@ -184,7 +184,7 @@ func Run(ctx context.Context, opt Options) error {
 			} else if err := (enforce.NFT{}).Remove(); err != nil {
 				enforcing += " (nftables: " + err.Error() + ")"
 			} else {
-				engCfg.Cgroups, engCfg.Firewall = cg, enforce.NFT{}
+				engCfg.Cgroups, engCfg.Firewall, engCfg.GroupOf = cg, enforce.NFT{}, cg.GroupOf
 				enforcing = "on (policies in mode: enforce are blocked)"
 				// Programs lists: the exec guard (BPF LSM).
 				if g, err := execguard.Open(); err != nil {
@@ -533,7 +533,7 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 		// reported it is added, never taken from the record.
 		rec := events.Record{Time: time.Now(), Type: events.Decision, Source: reportSource(r.Source),
 			Kind: clean(r.Kind, 20), Action: clean(r.Action, 20), Rule: clean(r.Rule, 200),
-			Path: clean(r.Path, 400), Note: clean(r.Note, 400), Enforced: r.Enforced}
+			Path: clean(r.Path, 400), Note: clean(r.Note, 400)}
 		if r.Agent != nil {
 			rec.Agent = &events.Agent{ID: clean(r.Agent.ID, 64), Name: clean(r.Agent.Name, 64), PID: r.Agent.PID}
 		}
@@ -544,15 +544,40 @@ func handleCall(c ctlCall, eng *enforce.Engine, m *Monitor, sandboxes *sandboxRe
 				rec.Dst = &events.Dst{Host: clean(r.Dst.Host, 253), Port: r.Dst.Port}
 			}
 		}
+		// Any local process can call this. Only a report from inside the agent
+		// it names, or from the user running that agent's sandbox, may say
+		// that something was blocked.
+		by := "not verified: reported by an unknown process"
 		if peer.Known {
-			rec.Note = strings.TrimSpace(rec.Note + fmt.Sprintf(" (reported by uid %d)", peer.UID))
+			by = fmt.Sprintf("reported by uid %d", peer.UID)
+			if reportVerified(rec, peer, m, sandboxes) {
+				rec.Enforced = r.Enforced
+			} else {
+				by = "not verified: " + by + ", from outside the agent"
+			}
 		}
+		rec.Note = strings.TrimSpace(rec.Note + " (" + by + ")")
 		write(rec)
 		return control.OK(nil)
 	case control.OpEnforcePID:
 		// A process may put itself under enforcement; root may put anyone.
 		if !(peer.Privileged() || (peer.Known && peer.PID == req.PID)) {
 			return control.Fail("enforce_pid: a process may only enforce itself")
+		}
+		// A process already under a policy may not trade it for another
+		// agent's, which could allow more. Only root changes that.
+		if id, network, held := eng.Held(req.PID); held && !peer.Privileged() {
+			if id == req.Agent && network {
+				return control.OK(nil) // its rules apply already
+			}
+			if id != req.Agent {
+				if reports.allow(peer.UID) {
+					write(events.Record{Type: events.Decision, Kind: "agent", Action: "deny", PID: req.PID, Enforced: true, Source: "daemon",
+						Agent: &events.Agent{ID: id, Name: id},
+						Note:  fmt.Sprintf("asked to be moved to the policy of %s (uid %d)", clean(req.Agent, 64), peer.UID)})
+				}
+				return control.Fail("enforce_pid: this process is already under the policy of %s", id)
+			}
 		}
 		if err := eng.Force(req.PID, req.Agent); err != nil {
 			return control.Fail("%v", err)
@@ -724,6 +749,22 @@ func foreignNamespaces() string {
 	}
 	return "this process has its own " + strings.Join(differ, " and ") +
 		" namespace, so it cannot block the machine's agents: run the container with --network host --cgroupns host"
+}
+
+// reportVerified checks a report's agent against what the daemon itself
+// knows. It does not make the report true: an agent can still misreport its
+// own decisions, but not another agent's.
+func reportVerified(rec events.Record, peer control.Peer, m *Monitor, sandboxes *sandboxRegistry) bool {
+	if peer.Privileged() {
+		return true
+	}
+	if rec.Agent == nil {
+		return false
+	}
+	if rec.Source == "openshell" {
+		return sandboxes.runs(rec.Agent.ID, peer.UID)
+	}
+	return m.Inside(peer.PID, rec.Agent.ID)
 }
 
 // reportSource is who decided a reported record: the Claude Code hook (the

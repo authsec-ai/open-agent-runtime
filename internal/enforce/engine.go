@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,6 +89,10 @@ type EngineConfig struct {
 	// Members returns an instance's processes now (top first); nil means
 	// just the top.
 	Members func(top int) []int
+	// GroupOf is the name of the agent group a process is in now, "" when it
+	// is in none (nil: only Members is asked). Unlike Members it also knows
+	// processes whose agent has exited.
+	GroupOf func(pid int) string
 	// Alive returns a process's start time, false when it is gone.
 	Alive func(pid int) (uint64, bool)
 	// DestroySockets closes the TCP and UDP sockets the processes hold
@@ -261,6 +266,28 @@ func (e *Engine) Force(pid int, agentID string) error {
 		return err
 	}
 	return e.Flush()
+}
+
+// Held reports whether a process is in a group whose rules apply to it, and
+// what they are: the policy's id, and whether that policy limits the network
+// (a group can also be held by its programs list alone, or by a quarantine).
+func (e *Engine) Held(pid int) (policyID string, network, held bool) {
+	in := ""
+	if e.cfg.GroupOf != nil {
+		in = e.cfg.GroupOf(pid)
+	}
+	holds := func(g *group) bool { return g.active || g.exec || g.quarantined }
+	for top, g := range e.groups {
+		if holds(g) && ((in != "" && g.name == in) || slices.Contains(e.members(top), pid)) {
+			return e.policyID(top), g.active && !g.quarantined, true
+		}
+	}
+	for _, g := range e.retired {
+		if holds(g) && in != "" && g.name == in {
+			return g.agent.ID, g.active && !g.quarantined, true
+		}
+	}
+	return "", false, false
 }
 
 // Quarantine freezes and isolates agents: by id (every instance, now and
