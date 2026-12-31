@@ -114,6 +114,8 @@ func eventName(r events.Record) string {
 		return "Agent connection"
 	case events.File:
 		return "Agent file access"
+	case events.ToolCall:
+		return "Agent tool call"
 	}
 	return "Agent event " + r.Type
 }

@@ -227,8 +227,9 @@ sudo rm /usr/local/bin/open-agent-runtime /usr/local/bin/authsec-cli
 Policies in `/etc/authsec` and the log in `/var/lib/authsec` are kept. Delete
 those folders if you no longer need them.
 
-Remove the Claude Code hook **before** the binary. The hook fails closed: with
-the binary gone, Claude Code blocks every tool call.
+Remove the agents' hooks **before** the binary (`enforce claude uninstall`,
+`enforce tools uninstall --all`). The hooks fail closed: with the binary gone,
+these agents block every tool call.
 
 ## Find agents
 
@@ -460,6 +461,52 @@ with the policy before it runs. It applies to sessions started afterwards.
   that source must set `managedSourcesBehavior: "merge"`, or this file is
   ignored.
 
+### Codex, Gemini CLI, Copilot and Cursor
+
+```sh
+open-agent-runtime enforce tools show codex              # print the files without writing them
+sudo open-agent-runtime enforce tools install codex      # or gemini-cli, copilot, cursor, --all
+open-agent-runtime enforce tools status
+sudo open-agent-runtime enforce tools uninstall codex
+```
+
+This adds a hook to the agent's machine-wide settings, on Linux and macOS. Before
+a tool runs, the hook applies the agent's policy to its shell command, files, web
+address or MCP server. It blocks only when the policy's mode is `enforce`; other
+settings in the file are kept. It applies to sessions started afterwards.
+
+| Agent | File | A command that needs approval (`ask`) |
+|---|---|---|
+| Codex | `/etc/codex/hooks.json`, `/etc/codex/requirements.toml` | refused: Codex hooks cannot ask |
+| Gemini CLI | `/etc/gemini-cli/settings.json` | asks |
+| Copilot CLI | `/etc/github-copilot/policy.d/50-authsec.json` | asks |
+| Cursor | `/etc/cursor/hooks.json` | asks for commands and MCP tools, else refused |
+
+On macOS, Gemini CLI's and Cursor's files are under `/Library/Application Support`.
+
+- A call the hook cannot read, or cannot decide in 15 seconds, is blocked. So is
+  every call if the program is missing or the policy has errors.
+- Gemini CLI run without a terminal (`-p`) waits for an answer that cannot come
+  when a rule says `ask`: use `deny` for agents that run unattended.
+- For Codex, users' own hooks are switched off, because one could change a call
+  after it was checked. The other agents have no such setting here.
+- Codex starts hooks through the user's login shell. A policy should keep the agent
+  from writing `~/.profile`, `~/.bash_profile` and `~/.zshenv`: a changed one can
+  stop the hook before it runs. The service still checks each program started.
+- The hook sees what the agent reports. It does not see text typed into a program
+  that is already running, or tools that run on the vendor's servers, such as web
+  search. A user can also point Gemini CLI at another settings file. The network,
+  file and program rules of the service still apply to all of these.
+
+### The log of tool calls
+
+With a hook installed, every tool call is in the event log with the agent, its
+session, the tool and what it used: `tool_call` when it was let through,
+`decision` when a rule refused it or asked. Secrets in commands are removed where
+they can be recognised, and a command is cut at 300 characters. File contents and
+the arguments of MCP tools are never logged. `tool_call` records stay on the
+machine unless a SIEM is set to receive them.
+
 ### Start an agent confined
 
 ```sh
@@ -604,7 +651,7 @@ Dec 31 08:04:27  detection  high offensive_tool  Goose  Goose ran the offensive 
 
 The log is JSON lines, readable only by its owner, rotated at 50 MiB with three
 old files kept. Record types: `agent_started`, `agent_stopped`, `process`,
-`network`, `file`, `decision`, `detection`, `sensor`.
+`network`, `file`, `tool_call`, `decision`, `detection`, `sensor`.
 
 To forward records as they happen, give the service one or more targets:
 
@@ -797,6 +844,7 @@ More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.
 | `run --enforce` says session sockets cannot be hidden | Ubuntu 24.04 or later: [add the AppArmor profile](#start-an-agent-confined) |
 | An agent cannot reach something it needs | `sudo open-agent-runtime logs --since 1h --type decision` shows the blocked host and the rule |
 | An agent stays blocked after `release` | its policy still applies: set `mode: monitor`, then `enforce reload` |
+| Codex, Gemini CLI, Copilot or Cursor blocks every tool call | the hook cannot run or the agent's policy has errors: the message says which. Reinstall the program, or run `enforce tools uninstall` |
 | Claude Code blocks every tool call | the hook cannot run: reinstall the program, or remove `/etc/claude-code/managed-settings.d/50-authsec.json` |
 | `programs` does not refuse anything | it is still rehearsing (see `enforce status`), or `bpf` is missing from `/sys/kernel/security/lsm` |
 | "the daemon is not running" right after a start or restart | it needs a few seconds to be ready; try again |

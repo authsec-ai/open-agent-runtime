@@ -25,7 +25,8 @@ const (
 	File         = "file"    // an agent opened a file
 	Sensor       = "sensor"  // the daemon started, stopped or lost events
 	Detection    = "detection"
-	Decision     = "decision" // an enforcement decision (allow, deny, quarantine)
+	Decision     = "decision"  // an enforcement decision (allow, deny, quarantine)
+	ToolCall     = "tool_call" // a tool call its agent's hook let through
 )
 
 // Agent identifies the agent a record is about. PID is the agent's top
@@ -69,7 +70,9 @@ type Record struct {
 	Action    string    `json:"action,omitempty"`   // decisions: allow, deny, ask, quarantine, release, kill
 	Kind      string    `json:"kind,omitempty"`     // decisions: network, file, command, mcp, web, agent
 	Enforced  bool      `json:"enforced,omitempty"` // decisions: the action was blocked (not only logged)
-	Source    string    `json:"source,omitempty"`   // decisions: daemon, claude-hook, run, console
+	Source    string    `json:"source,omitempty"`   // decisions: daemon, claude-hook, agent-hook, run, console
+	Tool      string    `json:"tool,omitempty"`     // tool calls: the agent's name for the tool
+	Session   string    `json:"session,omitempty"`  // tool calls: the agent's session id
 	Note      string    `json:"note,omitempty"`
 }
 
