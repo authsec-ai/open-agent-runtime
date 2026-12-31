@@ -34,6 +34,8 @@ func TestCommandLogins(t *testing.T) {
 		"mysql -h db \\\n  -u root \\\n  -pHUNTER2 app", "redis-cli -h h \\\n -a \\\n HUNTER2", "mongosh h \\\n -u x -p \\\n HUNTER2", "docker login -u x -p \\\n HUNTER2",
 		"curl https://x \\\n  -su user:HUNTER2", `mysql -u root -pab\&HUNTER2 db`, `mysql -p"a\"HUNTER2" db`, `mysql -pa\ HUNTER2 db`,
 		`docker exec db mongo -u root -p HUNTER2 admin`, `mongo app -pHUNTER2 --username root`, `mongo -uroot -pHUNTER2 app`, `mongodump -p HUNTER2`,
+		`mongo "mongodb://root@db.example/admin" -p HUNTER2`, `mongo mongodb+srv://root@db/admin -pHUNTER2`, `mongo --host db -p HUNTER2`,
+		`mongo -p HUNTER2 --authenticationDatabase admin`, `docker exec mongo mongo -p HUNTER2 mongodb://root@db`,
 	} {
 		if got := Command(c); strings.Contains(got, "HUNTER2") {
 			t.Errorf("%s -> %s", c, got)

@@ -375,6 +375,8 @@ func claudeSettings(dir, bin string) (map[string]any, []string, string, error) {
 	var p *policy.Policy
 	if files, err := policy.LoadDir(abs); err == nil {
 		p, _ = policy.NewSet(files).For("claude-code")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, "", fmt.Errorf("the policies in %s cannot be read: %w", abs, err)
 	} else {
 		notes = append(notes, fmt.Sprintf("no policy folder at %s yet: the hook allows everything until there is one", abs))
 	}

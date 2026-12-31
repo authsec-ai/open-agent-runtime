@@ -73,6 +73,9 @@ func TestHooksRefuseWhenPoliciesCannotBeRead(t *testing.T) {
 				t.Errorf("%s, %s closed: %v %q", name, filepath.Base(closed), err, why.String())
 			}
 		}
+		if _, notes, _, err := claudeSettings(dir, "oar"); err == nil {
+			t.Errorf("claude settings, %s closed: written, saying %q", filepath.Base(closed), notes)
+		}
 		if err := os.Chmod(closed, 0o755); err != nil {
 			t.Fatal(err)
 		}
