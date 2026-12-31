@@ -44,7 +44,7 @@ func HideTargets(uid int, project string, env map[string]string) []Hidden {
 		if err != nil {
 			continue
 		}
-		if seen[real] || (project != "" && (within(project, real) || within(real, project))) {
+		if seen[real] || underHidden(out, real) || (project != "" && (within(project, real) || within(real, project))) {
 			continue
 		}
 		seen[real] = true
@@ -53,15 +53,48 @@ func HideTargets(uid int, project string, env map[string]string) []Hidden {
 	return out
 }
 
+// underHidden: a directory already in the list covers the path (an ssh-agent
+// socket in /run/user/<uid>), so it cannot and need not be covered itself.
+func underHidden(hidden []Hidden, path string) bool {
+	for _, h := range hidden {
+		if h.Dir && within(path, h.Path) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsolationAttr makes a child run in a new user and mount namespace as the
-// same user.
+// same user. A program that is not root loses its capabilities when it is
+// executed, also those over its own namespace, so the one that mounting needs
+// is passed on; DropCapabilities gives it up before the agent starts.
 func IsolationAttr() *syscall.SysProcAttr {
 	uid, gid := os.Getuid(), os.Getgid()
 	return &syscall.SysProcAttr{
+		AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN},
 		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: uid, HostID: uid, Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: gid, HostID: gid, Size: 1}},
 	}
+}
+
+// DropCapabilities gives up every capability of the calling thread, so the
+// program it executes next has none: it could otherwise uncover what Hide
+// covered. The caller must have locked its goroutine to the thread. Root keeps
+// its capabilities at exec whatever this does.
+func DropCapabilities() error {
+	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil {
+		return fmt.Errorf("clear ambient capabilities: %w", err)
+	}
+	if os.Getuid() == 0 {
+		return nil
+	}
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var none [2]unix.CapUserData
+	if err := unix.Capset(&hdr, &none[0]); err != nil {
+		return fmt.Errorf("drop capabilities: %w", err)
+	}
+	return nil
 }
 
 // Hide covers the paths in the current mount namespace (which must be the

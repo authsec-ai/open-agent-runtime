@@ -19,5 +19,8 @@ func HideTargets(int, string, map[string]string) []Hidden { return nil }
 // IsolationAttr is Linux only.
 func IsolationAttr() *syscall.SysProcAttr { return nil }
 
+// DropCapabilities is Linux only.
+func DropCapabilities() error { return nil }
+
 // Hide is Linux only.
 func Hide([]Hidden) ([]string, error) { return nil, errors.New("not supported on this OS") }
