@@ -80,8 +80,10 @@ func pastQuotes(line string) string {
 			if quoted[m[0]] {
 				continue // a script in quotes: its separators do end a command
 			}
-			if len(m) > 5 && m[4] >= 0 && line[m[4]] == '-' {
-				continue // the next option, which may hold the secret itself
+			if len(m) > 5 && m[4] >= 0 && (line[m[4]] == '-' || strings.HasPrefix(line[m[4]:], Redacted)) {
+				// The next option, which may hold the secret itself, or a
+				// secret already hidden, with an option stuck to it.
+				continue
 			}
 			out = append(out, line[last:m[0]]...)
 			out = s.re.ExpandString(out, s.with, line, m)
