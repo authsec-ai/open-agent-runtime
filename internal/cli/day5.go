@@ -53,7 +53,7 @@ behaviour, logs detections and can quarantine the agent
 					listen[c.PID] = append(listen[c.PID], c.LocalPort)
 				}
 			}
-			attack := map[int]string{}
+			attack := map[int]*detect.Detection{}
 			for pid, p := range snap.Procs {
 				dp := detect.Process{PID: pid, PPID: p.PPID, Comm: p.Comm, Exe: p.Exe, Args: p.Args, EnvNames: p.EnvNames, Listen: listen[pid]}
 				d := detect.ARTEXProcess(dp, statExists)
@@ -61,18 +61,22 @@ behaviour, logs detections and can quarantine the agent
 					d = detect.AttackAgent(dp)
 				}
 				if d != nil {
-					attack[pid] = d.AgentID
+					attack[pid] = d
+				}
+			}
+			// Report the top-most process of each, and a child only when
+			// it is more severe.
+			parent := func(pid int) int {
+				if p := snap.Procs[pid]; p != nil {
+					return p.PPID
+				}
+				return 0
+			}
+			for pid, d := range attack {
+				if !detect.Covered(pid, attack, parent) {
 					found = append(found, *d)
 				}
 			}
-			// Report the top-most process of each only.
-			kept := found[:0]
-			for _, d := range found {
-				if attack[snap.Procs[d.PID].PPID] != d.AgentID {
-					kept = append(kept, d)
-				}
-			}
-			found = kept
 			for _, a := range recognise.Recognise(snap, recognise.Options{}) {
 				for _, c := range a.Children {
 					if p := snap.Procs[c.PID]; p != nil {

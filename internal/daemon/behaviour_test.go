@@ -2,12 +2,15 @@ package daemon
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/authsec-ai/open-agent-runtime/internal/detect"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
 )
 
@@ -208,5 +211,139 @@ func TestAttackAgentsInMonitor(t *testing.T) {
 	}
 	if h.m.agents[60] == nil || h.m.agents[61] != nil || h.m.agents[62] == nil || h.m.agents[63] != nil {
 		t.Errorf("agents followed: %v", h.m.agents)
+	}
+}
+
+// A child is left out only when what is reported above it is as severe, and a
+// process that turns high after a medium report is reported again.
+func TestAttackAgentSeverityInSweep(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = nil
+	h.m.Seed(h.snap)
+	server := []string{"python3", "hexstrike_server.py"}
+	// A shell with the variable, and the server it starts.
+	h.add(70, 1, "bash", "/usr/bin/bash", "bash").EnvNames = []string{"HEXSTRIKE_PORT"}
+	h.add(71, 70, "python3", "/usr/bin/python3", server...).EnvNames = []string{"HEXSTRIKE_PORT"}
+	// A process that is only medium at first.
+	h.add(72, 1, "bash", "/usr/bin/bash", "bash").EnvNames = []string{"HEXSTRIKE_PORT"}
+	// A renamed ARTEX that inherited another agent's variable.
+	h.add(73, 1, "web", "/srv/web", "web").EnvNames = []string{"ARTEX_PG_DSN", "HEXSTRIKE_PORT"}
+	h.m.Reconcile(h.snap, false)
+	h.add(72, 1, "python3", "/usr/bin/python3", server...).EnvNames = []string{"HEXSTRIKE_PORT"}
+	h.m.Reconcile(h.snap, false)
+	h.m.Reconcile(h.snap, false)
+	var got []string
+	for _, r := range h.rule(detect.RuleAttackAgent) {
+		got = append(got, fmt.Sprintf("%d %s %v", r.PID, r.Severity, r.Agent != nil))
+	}
+	sort.Strings(got)
+	want := []string{"70 medium false", "71 high true", "72 high true", "72 medium false"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	if a := h.rule(detect.RuleARTEX); len(a) != 1 || a[0].PID != 73 || a[0].Severity != detect.High {
+		t.Errorf("renamed ARTEX: %+v", a)
+	}
+}
+
+// What an attack agent leaves running is followed itself once the agent ended,
+// with what it runs, and quarantine is asked for it too.
+func TestAttackAgentOutlivesItsParent(t *testing.T) {
+	h := behaviourHarness(t, "")
+	var threats []int
+	h.m.deps.OnThreat = func(r events.Record) {
+		if r.Agent != nil {
+			threats = append(threats, r.Agent.PID)
+		}
+	}
+	h.m.Seed(h.snap)
+	start := func(pid, ppid int, comm string, args ...string) {
+		h.m.Handle(sensor.Event{Type: sensor.Fork, PID: pid, PPID: ppid})
+		h.add(pid, ppid, comm, "/usr/bin/"+comm, args...)
+		h.m.Handle(sensor.Event{Type: sensor.Exec, PID: pid, PPID: ppid, Comm: comm, Path: "/usr/bin/" + comm})
+	}
+	start(80, 1, "python3", "python3", "hexstrike_server.py")
+	start(81, 80, "python3", "python3", "hexstrike_server.py")
+	start(82, 81, "bash", "bash")
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[80] == nil || h.m.agents[81] != nil {
+		t.Fatalf("agents followed: %v", h.m.agents)
+	}
+	h.m.Handle(sensor.Event{Type: sensor.Exit, PID: 80})
+	delete(h.snap.Procs, 80)
+	h.snap.Procs[81].PPID = 1
+	h.m.Reconcile(h.snap, false)
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[81] == nil || h.m.agents[82] != nil || fmt.Sprint(threats) != "[80 80 81]" {
+		t.Errorf("agents followed: %v, quarantine asked for %v", h.m.agents, threats)
+	}
+	// Found by one scan, one inside the other: the outer one's.
+	h.add(90, 1, "python3", "/usr/bin/python3", "python3", "hexstrike_server.py")
+	h.add(89, 90, "bash", "/usr/bin/bash", "bash")
+	h.add(88, 89, "cairn", "/usr/bin/cairn", "cairn", "dispatch")
+	h.m.Reconcile(h.snap, false)
+	if h.m.agents[90] == nil || h.m.agents[88] != nil || h.m.member[88] != 90 {
+		t.Errorf("nested: agents followed: %v", h.m.agents)
+	}
+	start(83, 82, "nmap", "nmap", "10.0.0.0/8")
+	if r := h.rule(detect.RuleOffensiveTool); len(r) != 1 || r[0].Agent.PID != 81 {
+		t.Errorf("what its shell runs: %+v", r)
+	}
+}
+
+// Without eBPF there are no events: what a found attack agent starts is taken
+// from the next scan, and what it was already running from the scan that finds it.
+func TestAttackAgentWhenPolling(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = func(events.Record) {}
+	h.m.Seed(h.snap)
+	h.add(80, 1, "python3", "/usr/bin/python3", "python3", "hexstrike_server.py")
+	h.add(81, 80, "bash", "/usr/bin/bash", "bash")
+	h.add(82, 81, "nmap", "/usr/bin/nmap", "nmap", "10.0.0.1")
+	h.m.Reconcile(h.snap, true)
+	if r := h.rule(detect.RuleOffensiveTool); len(r) != 1 || r[0].PID != 82 || r[0].Agent.PID != 80 {
+		t.Fatalf("already running: %+v", r)
+	}
+	h.add(83, 81, "sqlmap", "/usr/bin/sqlmap", "sqlmap", "-u", "http://10.0.0.1")
+	h.add(84, 1, "nmap", "/usr/bin/nmap", "nmap", "10.0.0.2") // a person's
+	h.m.Reconcile(h.snap, true)
+	h.m.Reconcile(h.snap, true)
+	if r := h.rule(detect.RuleOffensiveTool); len(r) != 2 || r[1].PID != 83 || r[1].Agent.PID != 80 {
+		t.Errorf("started later: %+v", r)
+	}
+	if h.m.member[83] != 80 || h.m.member[84] != 0 {
+		t.Errorf("members: %v", h.m.member)
+	}
+	n := 0
+	for _, r := range h.recs {
+		if r.Type == events.Process && r.PID == 83 {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("logged %d times", n)
+	}
+}
+
+// An editor is an agent only while it talks to an LLM, and what a person runs
+// in its terminal is never the editor's.
+func TestEditorTerminalWhenPolling(t *testing.T) {
+	h := behaviourHarness(t, "")
+	h.m.deps.OnThreat = func(r events.Record) { t.Errorf("reported: %+v", r) }
+	h.add(50, 1, "code", "/usr/share/code/code", "/usr/share/code/code")
+	h.add(51, 50, "code", "/usr/share/code/code", "/usr/share/code/code", "--type=utility")
+	h.snap.Conns = []proc.Conn{{PID: 51, RemoteIP: net.ParseIP("160.79.104.10"), RemotePort: 443}}
+	h.m.Seed(h.snap)
+	if a := h.m.agents[50]; a == nil || !isEditor(a.Name) {
+		t.Fatalf("agents: %v", h.m.agents)
+	}
+	h.add(60, 50, "bash", "/usr/bin/bash", "bash")
+	h.add(61, 60, "nmap", "/usr/bin/nmap", "nmap", "10.0.0.1")
+	h.m.Reconcile(h.snap, true)
+	h.snap.Conns = nil
+	h.m.Reconcile(h.snap, true)
+	h.m.Reconcile(h.snap, true)
+	if h.m.member[60] != 0 || h.m.member[61] != 0 {
+		t.Errorf("members: %v", h.m.member)
 	}
 }

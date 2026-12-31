@@ -407,7 +407,7 @@ mcp_servers:                 # MCP servers it may load, by name
 - In `programs`, `*` matches within one folder and `**` at any depth.
 - Unknown keys are errors, so a typo cannot weaken a policy silently. A file
   with errors is not applied, and its agent does not fall back to the `"*"`
-  policy.
+  policy: the last usable version goes on, also after a restart of the service.
 
 ## Enforcement
 
@@ -443,6 +443,11 @@ A quarantined agent is frozen and has no network. Quarantines survive a restart
 of the service; one by pid ends with its process. `release` lifts only the quarantine: the agent's policy stays
 in force.
 
+A restart also keeps what an exited agent left running under its rules, for as
+long as it runs: frozen until released if it was quarantined, and held to the
+policy while that still enforces (after `run --enforce`: while there is a
+policy). A quarantine by name reaches it too, and `enforce status` lists it.
+
 ### Claude Code
 
 ```sh
@@ -474,6 +479,8 @@ This adds a hook to the agent's machine-wide settings, on Linux and macOS. Befor
 a tool runs, the hook applies the agent's policy to its shell command, files, web
 address or MCP server. It blocks only when the policy's mode is `enforce`; other
 settings in the file are kept. It applies to sessions started afterwards.
+A file that cannot be changed is reported, the other agents are still done, and
+the command exits non-zero. `uninstall` does not touch a file without the hook.
 
 | Agent | File | A command that needs approval (`ask`) |
 |---|---|---|
@@ -485,7 +492,7 @@ settings in the file are kept. It applies to sessions started afterwards.
 On macOS, Gemini CLI's and Cursor's files are under `/Library/Application Support`.
 
 - A call the hook cannot read, or cannot decide in 15 seconds, is blocked. So is
-  every call if the program is missing or the policy has errors.
+  every call if the program is missing, or the policy has errors or cannot be read.
 - Gemini CLI run without a terminal (`-p`) waits for an answer that cannot come
   when a rule says `ask`: use `deny` for agents that run unattended.
 - For Codex, users' own hooks are switched off, because one could change a call
@@ -604,7 +611,18 @@ filesystem:
 
 It covers opening, making, deleting, renaming, linking and changing files, and
 everything the agent starts. A file is judged by where it is on disk, so links,
-renames and mounts made by the agent do not help it.
+renames and mounts made by the agent do not help it. The folders on the way to
+a denied path cannot be renamed or removed by the agent (with a denied
+`{project}/config/key`, that is `config`, the project and the folders above it),
+whether or not the denied file exists yet; other folders are not affected. When
+the path goes through a link, this holds for the folders the link leads to, not
+for the link: the agent can replace it, and the file it led to stays denied.
+
+What a denied path led to while an agent under that policy was running stays
+denied while it exists, also when it is moved away from the listed path, or when
+the path was a link that is gone. The service keeps it open for this, so a
+filesystem holding it cannot be unmounted until the policy no longer denies the
+path or the service stops (`umount -l` still works).
 
 - It needs the BPF LSM, as `programs` does, and Linux 5.17 or later.
 - `{project}` is the git project, or else the folder, the agent was in when the
@@ -615,10 +633,15 @@ renames and mounts made by the agent do not help it.
 
 It does not cover:
 
+- a denied file that was moved away from its path before an agent under the
+  policy ran, or before the service last started;
+- a filesystem mounted inside a denied folder, once someone other than the agent
+  moves that folder;
 - files the agent already had open, and connecting to UNIX sockets such as
   Docker's (start the agent with `run --enforce` for those);
 - a denied path whose parent folder does not exist yet, for the few seconds
-  until the service sees the new folder;
+  until the service sees the new folder; until then such a folder can also be
+  renamed;
 - agents in containers, which see other paths. The log says so.
 
 ## Threat detections
@@ -629,7 +652,7 @@ once for the first three.
 | Rule | Severity | What it means |
 |---|---|---|
 | `artex_present` | high | ARTEX, an autonomous AI penetration-testing agent, is here: by binary, variables, files, ports or containers, even when renamed |
-| `attack_agent` | high or medium | PentAGI, HexStrike AI, CyberStrikeAI or Cairn is here, by program, variable names or containers; medium when the sign is not certain. [What is covered and what is not](docs/notes/attack-agents.md) |
+| `attack_agent` | high or medium | PentAGI, HexStrike AI, CyberStrikeAI or Cairn is here, by program, variable names or containers; medium for a variable name alone or `cairn serve`. [What is covered and what is not](docs/notes/attack-agents.md) |
 | `offensive_tool` | high | an agent started an attack tool: nmap, sqlmap, nuclei, ffuf, hydra, msfconsole, and about 60 others |
 | `connection_fanout` | medium | an agent connected to 50 or more different destinations within a minute |
 | `possible_agent` | low | a process that is no known agent behaves like one (below) |
@@ -877,7 +900,10 @@ model API hosts and the policy's hosts in DNS.
   `not verified`, and never as blocked, unless it comes from inside the agent it
   names or from the process running that agent's sandbox. An agent can still
   misreport its own Claude Code decisions, and a user can start a process of
-  their own, outside any agent, that announces a sandbox.
+  their own, outside any agent, that announces a sandbox. A process an agent
+  has detached from itself is still known by the agent's group; where there is
+  no group (a policy that only observes, or an agent running inside an editor's
+  group) it may not be told apart from the user's own.
 
 More detail: [docs/notes/enforcement-formats.md](docs/notes/enforcement-formats.md).
 

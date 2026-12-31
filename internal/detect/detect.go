@@ -46,6 +46,25 @@ type Detection struct {
 	Key string
 }
 
+// Covered reports whether the detection of process pid may be left out: one
+// of its unbroken line of parents found is for the same agent and at least as
+// severe, or is certainly an attack agent and passes its variables on. A child
+// that is more severe than what is reported above it counts.
+func Covered(pid int, found map[int]*Detection, parent func(int) int) bool {
+	rank := map[string]int{High: 2, Medium: 1, Low: 0}
+	d := found[pid]
+	for i, at := 0, parent(pid); i < len(found) && at != pid; i, at = i+1, parent(at) {
+		a := found[at]
+		if a == nil {
+			return false
+		}
+		if rank[a.Severity] > rank[d.Severity] || (a.AgentID == d.AgentID && a.Severity == d.Severity) {
+			return true
+		}
+	}
+	return false
+}
+
 // Process is what a rule sees of one process.
 type Process struct {
 	PID, PPID int
@@ -66,7 +85,7 @@ func Rules() []RuleInfo {
 		{ID: RuleARTEX, Title: "ARTEX AI pentest agent present", Severity: High,
 			Description: "A process or container of ARTEX, an autonomous LLM penetration testing agent: binary artex, ARTEX_* environment variables, its jwt.key, data/ and skills/ next to the binary, or its compose containers. Listening on 8787 (web UI) or 8788 (traffic proxy) counts only with another indicator."},
 		{ID: RuleAttackAgent, Title: "AI attack agent present", Severity: High,
-			Description: "PentAGI, HexStrike AI, CyberStrikeAI or Cairn, found by program, variable names, or container name and image. High when the sign is one nothing else has, medium otherwise."},
+			Description: "PentAGI, HexStrike AI, CyberStrikeAI or Cairn, found by program, variable names, or container name and image. High for its program, script, folder or containers; a variable name alone, which child processes inherit, is medium."},
 		{ID: RuleOffensiveTool, Title: "Agent ran an offensive security tool", Severity: High,
 			Description: "An AI agent started a scanner, fuzzer, password cracker, exploitation framework or tunnelling tool (nmap, sqlmap, nuclei, ffuf, hydra, msfconsole, chisel and others), directly or through sudo, env, timeout, a shell or an interpreter."},
 		{ID: RuleFanOut, Title: "Agent connected to many destinations quickly", Severity: Medium,

@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/authsec-ai/open-agent-runtime/internal/enforce"
 )
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -105,17 +107,20 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
+// sharedDir is the machine's folder for the connection and the policies.
+var sharedDir = "/etc/authsec"
+
 // Save writes the connection file (0600) atomically.
 func Save(path string, c *Config) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
 	dir := filepath.Dir(path)
-	mode := os.FileMode(0o700)
-	if dir == "/etc/authsec" {
-		mode = 0o755
+	mkdir := func(d string) error { return os.MkdirAll(d, 0o700) }
+	if dir == sharedDir {
+		mkdir = enforce.MkdirReadable // the policies the agents' users read are in it
 	}
-	if err := os.MkdirAll(dir, mode); err != nil {
+	if err := mkdir(dir); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")

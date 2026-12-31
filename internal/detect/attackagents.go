@@ -2,6 +2,7 @@ package detect
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -11,9 +12,9 @@ import (
 // d689933, Sycun/CyberStrikeAI 9e59870 and oritera/Cairn 8e7e0ea.
 // docs/notes/attack-agents.md says what is and is not covered.
 //
-// High is only for what nothing else has: it can quarantine an agent. A
-// variable alone is medium, since a shell that merely has it set, to run
-// docker compose, is not the agent.
+// High is only for what a process itself is (its program, arguments, script
+// or folder) or a container: it can quarantine an agent. A variable alone is
+// medium, since everything started from a shell that has it set inherits it.
 type attackAgent struct {
 	id, name string
 	// programs are binaries, or scripts and modules run by an interpreter.
@@ -23,9 +24,8 @@ type attackAgent struct {
 	commands map[string]string
 	// paths are parts of the binary's path (a renamed copy in its image).
 	paths []string
-	// envStrong are variable names only this program has; envPrefix is its
-	// prefix.
-	envStrong []string
+	// envNames and envPrefix are variable names only this program has.
+	envNames  []string
 	envPrefix string
 	// container and image match container names and image names.
 	container, image *regexp.Regexp
@@ -36,7 +36,7 @@ var attackAgents = []attackAgent{
 		id: "pentagi", name: "PentAGI (AI pentest agent)",
 		programs:  []string{"pentagi"},                                   // Dockerfile ENTRYPOINT
 		paths:     []string{"/opt/pentagi/bin/"},                         // Dockerfile
-		envStrong: []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST"},          // config.go; docker-compose.yml always sets it
+		envNames:  []string{"DOCKER_DEFAULT_IMAGE_FOR_PENTEST"},          // config.go; docker-compose.yml always sets it
 		envPrefix: "PENTAGI_",                                            // docker-compose.yml and the installer
 		container: regexp.MustCompile(`^pentagi$|pentagi-terminal-\d+$`), // docker-compose.yml; docker/client.go, after a tenant prefix
 		image:     regexp.MustCompile(`(^|/)vxcontrol/pentagi(:|@|$)`),
@@ -50,9 +50,8 @@ var attackAgents = []attackAgent{
 	},
 	{
 		id: "cyberstrikeai", name: "CyberStrikeAI (AI pentest agent)",
-		programs:  []string{"cyberstrike-ai", "mcp_pent_claude_agent"}, // run.sh, Dockerfile; mcp-servers/
-		envStrong: []string{"CYBERSTRIKE_CONTAINER"},                   // set in its image
-		envPrefix: "CYBERSTRIKE_",
+		programs:  []string{"cyberstrike-ai", "mcp_pent_claude_agent"},          // run.sh, Dockerfile; mcp-servers/
+		envPrefix: "CYBERSTRIKE_",                                               // CYBERSTRIKE_CONTAINER is set in its image
 		container: regexp.MustCompile(`^cyberstrike-ai$|^csai-p-[0-9a-f]{24}$`), // docker-compose.yml; pluginhub/runner/docker.go
 		image:     regexp.MustCompile(`(^|/)cyberstrike-?ai(:|@|$)`),
 	},
@@ -67,16 +66,24 @@ var attackAgents = []attackAgent{
 }
 
 // AttackAgent reports a known AI attack agent (other than ARTEX) in one
-// process, or nil. It looks at names only and touches no file.
+// process, or nil. It looks at names only and touches no file. The most severe
+// sign counts: a variable of one, inherited from the shell, must not hide that
+// the process is another.
 func AttackAgent(p Process) *Detection {
+	var found *Detection
 	for i := range attackAgents {
 		f := &attackAgents[i]
-		if sev, ev := f.process(p); sev != "" {
-			return &Detection{Rule: RuleAttackAgent, Severity: sev, Title: f.name + " is running",
-				PID: p.PID, AgentID: f.id, Name: f.name, Evidence: ev}
+		sev, ev := f.process(p)
+		if sev == "" || (found != nil && sev != High) {
+			continue
+		}
+		found = &Detection{Rule: RuleAttackAgent, Severity: sev, Title: f.name + " is running",
+			PID: p.PID, AgentID: f.id, Name: f.name, Evidence: ev}
+		if sev == High {
+			break
 		}
 	}
-	return nil
+	return found
 }
 
 func (f *attackAgent) process(p Process) (sev string, ev []string) {
@@ -106,18 +113,7 @@ func (f *attackAgent) process(p Process) (sev string, ev []string) {
 	var env []string
 	for _, n := range p.EnvNames {
 		n, _, _ = strings.Cut(n, "=") // never a value
-		for _, s := range f.envStrong {
-			if n == s {
-				// A shell may have loaded the program's .env file to run
-				// docker compose.
-				level := High
-				if isShell(baseName(p.Exe)) || isShell(baseName(p.Comm)) {
-					level = Medium
-				}
-				raise(level, "variable "+n)
-			}
-		}
-		if f.envPrefix != "" && strings.HasPrefix(n, f.envPrefix) {
+		if slices.Contains(f.envNames, n) || (f.envPrefix != "" && strings.HasPrefix(n, f.envPrefix)) {
 			env = append(env, n)
 		}
 	}
