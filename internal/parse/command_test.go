@@ -50,9 +50,24 @@ func TestCommandLogins(t *testing.T) {
 		"redis-cli -h h get a", "kubectl exec mongo -- mkdir -p /data/db", "ssh mongo mkdir -p /data",
 		"docker run -d --name mongo --restart always -p 27017:27017 mongo",
 		`mongosh "mongodb://h/db" && mkdir -p "dir"`, `mysql -e "a" ; cp -pr 'x' y`, `redis-cli get 'a' && cp -a 'b' c`,
+		`sh -c "which mysql" && tar -C "/srv" -pxf a.tgz`, `sh -c "which mysql; tar -pxf a.tgz"`, `mysql -e "a;b && tar -pxf a`,
 		"docker run -d --name mongo -p 27017:27017 mongo:7 --port 27017", "kubectl port-forward svc/mongo -p 1 --port 27017", "mysql db \\\n -e x\nmkdir -pv dir", "az group list", "helm upgrade -i x y -f v.yaml",
 	} {
 		if got := Command(c); got != strings.Join(strings.Fields(c), " ") {
+			t.Errorf("%s -> %s", c, got)
+		}
+	}
+}
+
+// A quoted program name does not shift which quotes belong together.
+func TestCommandKeepsWhatItHid(t *testing.T) {
+	for _, c := range []string{
+		`docker exec db sh -c "command -v mysqldump" && mysqldump -u root -p"HUNTER2" app > d.sql && tar -C "/backup" -pczf d.tgz d.sql`,
+		`sh -c 'mongosh --version' && mongosh "mongodb://h/?a=1&b=2" -p 'HUNTER2' && mkdir -p "x"`,
+		`echo it\'s; mysql -e "a;b" -pHUNTER2`, `mysql -e "say \"a;b\"" -pHUNTER2`,
+		`redis-cli eval "a;b" 0 -a --password HUNTER2`,
+	} {
+		if got := Command(c); strings.Contains(got, "HUNTER2") {
 			t.Errorf("%s -> %s", c, got)
 		}
 	}
