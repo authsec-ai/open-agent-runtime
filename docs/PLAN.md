@@ -1,4 +1,4 @@
-# open-agent-runtime (Open Agent Runtime): 7-day plan
+# Open Agent Runtime: 7-day plan
 
 Every story in the sheet works end to end by day 7. Depth is cut where noted.
 

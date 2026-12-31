@@ -1,4 +1,4 @@
-# open-agent-runtime as the host collector (authsec-local)
+# Open Agent Runtime as the host collector (authsec-local)
 
 open-agent-runtime runs as a TRD 2 `linux_collector` against the `/api/iga/v2`
 collector API on the `experimental` branch (contract package 2.2.0, schema 2.0).

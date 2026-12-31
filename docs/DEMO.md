@@ -10,20 +10,20 @@ curl -fsSL https://github.com/authsec-ai/open-agent-runtime/releases/latest/down
 open-agent-runtime agents                  # agents running now, and installed
 open-agent-runtime scan                    # their settings, MCP servers, risks
 sudo open-agent-runtime daemon install     # eBPF sensor as a service (about 22 MB, under 2% CPU)
-open-agent-runtime access claude-code      # after a few minutes: files, hosts, services, programs
+sudo open-agent-runtime access claude-code # after a few minutes: files, hosts, services, programs
 ```
 
 ## 2. Policy and enforcement (local)
 
 ```sh
-open-agent-runtime policy generate         # ./policies/<agent>.yaml from what was seen
+sudo open-agent-runtime policy generate    # ./policies/<agent>.yaml from what was seen
 open-agent-runtime policy edit claude-code # vi; checked on save. Set mode: enforce, deny a host
 sudo install -D -m 644 -t /etc/authsec/policies policies/*.yaml   # the service reads /etc/authsec/policies
 sudo open-agent-runtime enforce reload
 curl https://<denied host>          # from inside the agent: blocked, logged
 sudo open-agent-runtime quarantine claude-code   # frozen, no network
 sudo open-agent-runtime release claude-code
-open-agent-runtime run --enforce -- claude # re-run confined: files and ports by Landlock
+open-agent-runtime run --enforce -- claude # re-run confined: files and ports by Landlock (Ubuntu 24.04+: add --isolate off)
 sudo open-agent-runtime enforce claude install   # Claude Code hook: every tool call checked
 ```
 
@@ -42,8 +42,9 @@ sudo open-agent-runtime enforce claude install   # Claude Code hook: every tool 
 
 ```sh
 sudo open-agent-runtime daemon install --quarantine-threats --siem syslog+tls://siem:6514
+sudo systemctl restart open-agent-runtime   # a running service keeps its old options until then
 open-agent-runtime detect                  # start ARTEX (or nmap from an agent): detected
-open-agent-runtime logs --since 1h --format cef
+sudo open-agent-runtime logs --since 1h --format cef
 ```
 
 The detection shows in the console's Logs (ASI10 Rogue agents) and in the SIEM.
