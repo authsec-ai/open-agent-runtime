@@ -8,14 +8,15 @@ import (
 const (
 	// shellWord is one argument, quoted or not.
 	shellWord = `("(?:\\(?s:.)|[^"\\])*"|'[^']*'|(?:\\.|[^\s"'|;&\\])+)`
-	// sameCommand is the text up to the next command. A line may go on after \.
-	sameCommand = `(?:[^|;&\n]|\\\n)*?`
+	// sameCommand is the text up to the next command. A line may go on after \,
+	// and what ends a command does not in quotes.
+	sameCommand = `(?:"(?:\\(?s:.)|[^"\\])*"|'[^']*'|[^|;&\n]|\\\n)*?`
 	// gap is the space between two arguments.
 	gap = `(?:\s|\\\n)`
 	// mongoShell is what tells the mongo shell from a host of that name. After
 	// the password --port does not: the server takes it too ("docker run
 	// --name mongo -p 1:1 mongo --port 1").
-	mongoShell = `(?:-u|--(?:username|host|authenticationDatabase|eval)\b|["']?mongodb(?:\+srv)?://)`
+	mongoShell = `(?:-u|--(?:username|host|authenticationDatabase|eval)\b|"mongodb(?:\+srv)?://[^"]*"|'mongodb(?:\+srv)?://[^']*'|["']?mongodb(?:\+srv)?://)`
 	mongoPort  = `(?:--port\b|` + mongoShell + `)`
 )
 

@@ -36,6 +36,8 @@ func TestCommandLogins(t *testing.T) {
 		`docker exec db mongo -u root -p HUNTER2 admin`, `mongo app -pHUNTER2 --username root`, `mongo -uroot -pHUNTER2 app`, `mongodump -p HUNTER2`,
 		`mongo "mongodb://root@db.example/admin" -p HUNTER2`, `mongo mongodb+srv://root@db/admin -pHUNTER2`, `mongo --host db -p HUNTER2`,
 		`mongo -p HUNTER2 --authenticationDatabase admin`, `docker exec mongo mongo -p HUNTER2 mongodb://root@db`, `mongo --port 27018 -p HUNTER2`,
+		`mongo "mongodb+srv://db.example/admin?retryWrites=true&w=majority" -p HUNTER2`, `mongo --eval "a();" -p HUNTER2`, `mongo --eval 'a(); b()' -p HUNTER2`,
+		`mongosh "mongodb://db/a?x=1&y=2" -u x -p HUNTER2`, `mongo -p HUNTER2 "mongodb://db/a?x=1&y=2"`, `mysql -e "a; b" -pHUNTER2`, `redis-cli eval "a;b" 0 -a HUNTER2`,
 	} {
 		if got := Command(c); strings.Contains(got, "HUNTER2") {
 			t.Errorf("%s -> %s", c, got)
@@ -47,6 +49,7 @@ func TestCommandLogins(t *testing.T) {
 		"mysql -u root -p db", "mysql -h h -P 3306 db", "mysql db\nmkdir -pv dir", "curl -sS -u user https://host:8080/p", "curl -o a:b https://x",
 		"redis-cli -h h get a", "kubectl exec mongo -- mkdir -p /data/db", "ssh mongo mkdir -p /data",
 		"docker run -d --name mongo --restart always -p 27017:27017 mongo",
+		`mongosh "mongodb://h/db" && mkdir -p "dir"`, `mysql -e "a" ; cp -pr 'x' y`, `redis-cli get 'a' && cp -a 'b' c`,
 		"docker run -d --name mongo -p 27017:27017 mongo:7 --port 27017", "kubectl port-forward svc/mongo -p 1 --port 27017", "mysql db \\\n -e x\nmkdir -pv dir", "az group list", "helm upgrade -i x y -f v.yaml",
 	} {
 		if got := Command(c); got != strings.Join(strings.Fields(c), " ") {
