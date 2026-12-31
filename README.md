@@ -444,7 +444,7 @@ in force.
 
 A restart also keeps what an exited agent left running under its rules, for as
 long as it runs: frozen until released if it was quarantined, and held to the
-policy while that still enforces.
+policy while that still enforces. A quarantine by name reaches it too.
 
 ### Claude Code
 
