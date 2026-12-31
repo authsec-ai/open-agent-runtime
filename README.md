@@ -441,6 +441,10 @@ A quarantined agent is frozen and has no network. Quarantines survive a restart
 of the service; one by pid ends with its process. `release` lifts only the quarantine: the agent's policy stays
 in force.
 
+A restart also keeps what an exited agent left running under its rules, for as
+long as it runs: frozen until released if it was quarantined, and held to the
+policy while that still enforces.
+
 ### Claude Code
 
 ```sh

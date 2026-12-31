@@ -1,0 +1,208 @@
+package enforce
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/authsec-ai/open-agent-runtime/internal/events"
+)
+
+// leftBehind starts goose with a child, lets goose exit and restarts the
+// daemon: the child is what is left in goose's group.
+func leftBehind(t *testing.T, end func(*Engine), quarantine bool, before, after []string) (*machine, *Engine) {
+	t.Helper()
+	m := newMachine(t)
+	e := m.daemon(t, before...)
+	m.cg.in[11] = ""
+	e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+	g := m.cg.in[10]
+	m.cg.in[11], m.starts[11] = g, 1111
+	if quarantine {
+		if _, err := e.Quarantine("goose", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(m.cg.in, 10)
+	delete(m.starts, 10)
+	e.Tick()
+	end(e)
+	return m, m.daemon(t, after...)
+}
+
+func heldBy(t *testing.T, what string, e *Engine, pid int, policy string) {
+	t.Helper()
+	id, _, held := e.Held(pid)
+	if held != (policy != "") || id != policy {
+		t.Errorf("%s: held %v by %q, want %q", what, held, id, policy)
+	}
+}
+
+func rulesOf(e *Engine, name string) *NetRules {
+	for _, r := range e.Rules() {
+		if r.Name == name {
+			return &r
+		}
+	}
+	return nil
+}
+
+func TestLeftoversKeepTheirRulesAcrossARestart(t *testing.T) {
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		m, e := leftBehind(t, end, false, []string{gooseEnforce}, []string{gooseEnforce})
+		for i := 0; i < 2; i++ {
+			heldBy(t, "leftover", e, 11, "goose")
+			if r := rulesOf(e, m.cg.in[11]); r == nil || r.Quarantine || r.DefaultAllow {
+				t.Errorf("rules: %+v", r)
+			}
+			m.frozen(t, "leftover", 11, false)
+			// Also after another restart, and a sweep.
+			e.Tick()
+			end(e)
+			e = m.daemon(t, gooseEnforce)
+		}
+	})
+}
+
+func TestQuarantinedLeftoversStayFrozenUntilReleased(t *testing.T) {
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		m, e := leftBehind(t, end, true, []string{gooseEnforce}, []string{gooseEnforce})
+		e.Tick()
+		m.frozen(t, "after the restart", 11, true)
+		if r := rulesOf(e, m.cg.in[11]); r == nil || !r.Quarantine {
+			t.Errorf("rules: %+v", r)
+		}
+		if _, err := e.Release("goose", 0); err != nil {
+			t.Fatal(err)
+		}
+		m.frozen(t, "released", 11, false)
+		heldBy(t, "released, still enforced", e, 11, "goose")
+		end(e)
+		e = m.daemon(t, gooseEnforce)
+		e.Tick()
+		m.frozen(t, "a release survives too", 11, false)
+	})
+}
+
+// A quarantine of an agent no policy enforces leaves nothing behind once
+// released, and a policy that no longer enforces lifts what it held.
+func TestLeftoversFollowThePolicyOfNow(t *testing.T) {
+	monitor := strings.Replace(gooseEnforce, "mode: enforce", "mode: monitor", 1)
+	for name, after := range map[string][]string{"observes": {monitor}, "removed": nil} {
+		t.Run(name, func(t *testing.T) {
+			m, e := leftBehind(t, (*Engine).Shutdown, false, []string{gooseEnforce}, after)
+			heldBy(t, "lifted", e, 11, "")
+			if r := rulesOf(e, m.cg.in[11]); r != nil {
+				t.Errorf("rules: %+v", r)
+			}
+			// Back to enforce, the leftovers are held again.
+			e.SetPolicies(setOf(t, gooseEnforce))
+			heldBy(t, "enforcing again", e, 11, "goose")
+
+			m, e = leftBehind(t, (*Engine).Shutdown, true, []string{gooseEnforce}, after)
+			m.frozen(t, "quarantine outlives the policy", 11, true)
+			if _, err := e.Release("goose", 0); err != nil {
+				t.Fatal(err)
+			}
+			heldBy(t, "released", e, 11, "")
+		})
+	}
+	t.Run("broken", func(t *testing.T) {
+		_, e := leftBehind(t, (*Engine).Shutdown, false, []string{gooseEnforce},
+			[]string{strings.Replace(gooseEnforce, "mode: enforce", "mode: nonsense", 1)})
+		heldBy(t, "a broken file lifts nothing", e, 11, "goose")
+	})
+}
+
+func TestForcedLeftoversStayHeld(t *testing.T) {
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		m := newMachine(t)
+		e := m.daemon(t, codexLoose)
+		if err := e.Force(10, "goose"); err != nil {
+			t.Fatal(err)
+		}
+		m.cg.in[11] = m.cg.in[10]
+		delete(m.cg.in, 10)
+		delete(m.starts, 10)
+		e.Tick()
+		end(e)
+		heldBy(t, "leftover of run --enforce", m.daemon(t, codexLoose), 11, "goose")
+	})
+}
+
+// An agent found again takes its group back: one group, and what it started
+// stays with it.
+func TestRunningAgentTakesItsGroupBack(t *testing.T) {
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		m := newMachine(t)
+		e := m.daemon(t, gooseEnforce, codexLoose)
+		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		name := m.cg.in[10]
+		end(e)
+
+		e = m.daemon(t, gooseEnforce, codexLoose)
+		m.cg.in[20] = name // started by goose while the daemon was down
+		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		e.AgentStarted(events.Agent{ID: "codex", PID: 20}, 10)
+		if len(e.retired) != 0 || len(e.groups) != 1 || m.cg.in[10] != name {
+			t.Fatalf("groups %v, retired %v, in %v", e.groups, e.retired, m.cg.in)
+		}
+		heldBy(t, "what it started", e, 20, "goose")
+		// The policy stops enforcing: nothing is left held.
+		e.SetPolicies(setOf(t, strings.Replace(gooseEnforce, "mode: enforce", "mode: monitor", 1)))
+		heldBy(t, "monitor", e, 10, "")
+		heldBy(t, "monitor", e, 20, "")
+	})
+}
+
+// An agent with a group of its own inside another's keeps the outer policy.
+func TestInnerGroupKeepsTheOuterPolicy(t *testing.T) {
+	ends(t, func(t *testing.T, end func(*Engine)) {
+		m := newMachine(t)
+		e := m.daemon(t, gooseEnforce, codexLoose)
+		e.AgentStarted(events.Agent{ID: "goose", PID: 10}, 0)
+		m.cg.in[20] = m.cg.in[10]
+		e.AgentStarted(events.Agent{ID: "codex", PID: 20}, 10)
+		if _, err := e.Quarantine("codex", 0); err != nil {
+			t.Fatal(err)
+		}
+		delete(m.cg.in, 10)
+		delete(m.starts, 10)
+		e.Tick()
+		end(e)
+
+		e = m.daemon(t, gooseEnforce, codexLoose)
+		e.AgentStarted(events.Agent{ID: "codex", PID: 20}, 0)
+		m.frozen(t, "after the restart", 20, true)
+		if _, err := e.Release("codex", 0); err != nil {
+			t.Fatal(err)
+		}
+		heldBy(t, "released", e, 20, "goose")
+		if r := rulesOf(e, m.cg.in[20]); r == nil || r.DefaultAllow {
+			t.Errorf("rules: %+v", r)
+		}
+	})
+}
+
+// A state file from before groups were saved still loads.
+func TestStateWithoutGroups(t *testing.T) {
+	m := newMachine(t)
+	if err := os.WriteFile(m.state, []byte(`{"quarantined_agents":["codex"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.cg.groups["goose-10"], m.cg.frozen["goose-10"], m.cg.in[11] = nil, true, "goose-10"
+	e := m.daemon(t, gooseEnforce)
+	if !e.qAgents["codex"] || m.cg.frozen["goose-10"] || len(e.retired) != 1 {
+		t.Errorf("quarantined %v, frozen %v, retired %v", e.qAgents, m.cg.frozen, e.retired)
+	}
+	heldBy(t, "unknown group", e, 11, "")
+}
+
+// A daemon that cannot enforce does not forget what the groups were under.
+func TestStateKeptWhileEnforcementIsOff(t *testing.T) {
+	m, e := leftBehind(t, (*Engine).Shutdown, false, []string{gooseEnforce}, []string{gooseEnforce})
+	e.Shutdown()
+	off := NewEngine(EngineConfig{StatePath: m.state})
+	off.saveState()
+	heldBy(t, "after a start without enforcement", m.daemon(t, gooseEnforce), 11, "goose")
+}
