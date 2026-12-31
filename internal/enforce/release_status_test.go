@@ -30,7 +30,7 @@ func TestReleaseOfWhatIsNotQuarantined(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw, StatePath: statePath})
 	e.SetPolicies(setOf(t, codexConsoleEnforce))
-	e.AgentStarted(events.Agent{ID: "codex", Name: "Codex", PID: 200}, []int{200})
+	e.AgentStarted(events.Agent{ID: "codex", Name: "Codex", PID: 200}, 0)
 	if err := e.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestReleaseByIDNamesTheHoldingPID(t *testing.T) {
 	cg, fw := newFakeCG(), &fakeFW{}
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw})
 	e.SetPolicies(setOf(t, codexMonitor))
-	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	if _, err := e.Quarantine("codex", 200); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestStatusNamesPolicyFiles(t *testing.T) {
 	}
 	e := NewEngine(EngineConfig{Cgroups: cg, Firewall: fw})
 	e.SetPolicies(policy.NewSet(files))
-	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
+	e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	if err := e.Flush(); err != nil {
 		t.Fatal(err)
 	}

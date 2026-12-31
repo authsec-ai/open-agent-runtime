@@ -16,6 +16,7 @@ import (
 
 	"github.com/authsec-ai/open-agent-runtime/internal/control"
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 )
 
 // maxSandboxes bounds what any number of users can make the daemon keep.
@@ -29,20 +30,23 @@ var (
 type sandboxEntry struct {
 	s    control.Sandbox
 	uid  int
+	pid  int    // its runner: only this process speaks for the sandbox
+	born uint64 // the runner's start time, so a reused pid does not
 	seen time.Time
 }
 
 type sandboxRegistry struct {
 	byName map[string]*sandboxEntry
+	start  func(pid int) (uint64, bool) // a process's start time
 }
 
 func newSandboxRegistry() *sandboxRegistry {
-	return &sandboxRegistry{byName: map[string]*sandboxEntry{}}
+	return &sandboxRegistry{byName: map[string]*sandboxEntry{}, start: proc.StartTime}
 }
 
 // report applies one OpSandbox call. It returns the record to log when a
-// sandbox starts or ends, nil for a refresh. A sandbox belongs to the user
-// who reported it first: another user cannot refresh or end it.
+// sandbox starts or ends, nil for a refresh. A sandbox belongs to the process
+// that reported it first, its runner: only that, or root, refreshes or ends it.
 func (r *sandboxRegistry) report(s control.Sandbox, peer control.Peer, now time.Time) (*events.Record, error) {
 	if !peer.Known {
 		return nil, errors.New("sandbox: the caller cannot be identified")
@@ -63,6 +67,9 @@ func (r *sandboxRegistry) report(s control.Sandbox, peer control.Peer, now time.
 	if e != nil && e.uid != peer.UID && !peer.Privileged() {
 		return nil, fmt.Errorf("sandbox %s belongs to another user", s.Name)
 	}
+	if e != nil && !peer.Privileged() && !r.speaksFor(e, peer) {
+		return nil, fmt.Errorf("sandbox %s belongs to another process", s.Name)
+	}
 	if s.Ended {
 		if e == nil {
 			return nil, nil
@@ -77,11 +84,15 @@ func (r *sandboxRegistry) report(s control.Sandbox, peer control.Peer, now time.
 	if len(r.byName) >= maxSandboxes {
 		return nil, errors.New("sandbox: too many sandboxes")
 	}
+	born, alive := r.start(peer.PID)
+	if !alive {
+		return nil, errors.New("sandbox: the caller has exited")
+	}
 	s.Image = clean(s.Image, 200)
 	if s.Started.IsZero() || s.Started.After(now) {
 		s.Started = now
 	}
-	r.byName[s.Name] = &sandboxEntry{s: s, uid: peer.UID, seen: now}
+	r.byName[s.Name] = &sandboxEntry{s: s, uid: peer.UID, pid: peer.PID, born: born, seen: now}
 	mode := s.Mode
 	if mode == "" {
 		mode = "enforce"
@@ -103,6 +114,24 @@ func (r *sandboxRegistry) prune(now time.Time) []events.Record {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Note < out[j].Note })
 	return out
+}
+
+// runs reports whether a caller is the runner of a sandbox for an agent.
+func (r *sandboxRegistry) runs(agentID string, peer control.Peer) bool {
+	for _, e := range r.byName {
+		if e.s.Agent == agentID && r.speaksFor(e, peer) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *sandboxRegistry) speaksFor(e *sandboxEntry, peer control.Peer) bool {
+	if !peer.Known || e.pid != peer.PID || e.uid != peer.UID {
+		return false
+	}
+	born, ok := r.start(peer.PID)
+	return ok && born == e.born
 }
 
 // list is what the console is told, by name.

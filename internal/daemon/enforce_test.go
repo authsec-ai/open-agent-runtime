@@ -27,9 +27,9 @@ type fakeEnforcer struct {
 	names    map[string]string
 }
 
-func (f *fakeEnforcer) AgentStarted(a events.Agent, pids []int) { f.started = append(f.started, a) }
-func (f *fakeEnforcer) AgentStopped(int)                        {}
-func (f *fakeEnforcer) DNS(string, []net.IP, time.Duration)     {}
+func (f *fakeEnforcer) AgentStarted(a events.Agent, _ int)  { f.started = append(f.started, a) }
+func (f *fakeEnforcer) AgentStopped(int)                    {}
+func (f *fakeEnforcer) DNS(string, []net.IP, time.Duration) {}
 func (f *fakeEnforcer) Enforcing(int, string) (bool, *policy.Policy) {
 	return f.enforced, f.pol
 }
@@ -107,7 +107,7 @@ func TestControlPermissions(t *testing.T) {
 	m := NewMonitor(Deps{Get: func(int) (*proc.Process, bool) { return nil, false }}, func(events.Record) {}, nil)
 	var written []events.Record
 	write := func(r events.Record) { written = append(written, r) }
-	sandboxes := newSandboxRegistry()
+	sandboxes := testSandboxes()
 	call := func(req control.Request, peer control.Peer) control.Response {
 		return handleCall(ctlCall{req: req, peer: peer}, eng, m, sandboxes, write, func() {})
 	}
@@ -160,9 +160,125 @@ func TestControlPermissions(t *testing.T) {
 	}
 }
 
+// A report counts as "blocked" only from inside the agent it names, or from
+// the user running that agent's sandbox. Others are kept, marked not verified.
+func TestReportsFromOutsideTheAgentAreNotVerified(t *testing.T) {
+	h := newHarness(t)
+	h.m.Seed(h.snap)
+	h.add(50, 11, "open-agent-runt", "/usr/local/bin/open-agent-runtime") // the hook: below Claude Code's child
+	h.add(60, 5, "python3", "/usr/bin/python3")                           // the user's shell, not the agent
+	eng := enforce.NewEngine(enforce.EngineConfig{})
+	boxes := testSandboxes()
+	var written []events.Record
+	report := func(peer control.Peer, source, agent string) events.Record {
+		t.Helper()
+		r := handleCall(ctlCall{req: control.Request{Op: control.OpReport, Record: &events.Record{Type: events.Decision, Kind: "command",
+			Action: "deny", Enforced: true, Source: source, Agent: &events.Agent{ID: agent}}}, peer: peer}, eng, h.m, boxes,
+			func(r events.Record) { written = append(written, r) }, func() {})
+		if !r.OK {
+			t.Fatalf("report refused: %+v", r)
+		}
+		return written[len(written)-1]
+	}
+	peer := h.peer
+	verified := func(r events.Record) bool { return r.Enforced && !strings.Contains(r.Note, "not verified") }
+
+	if r := report(peer(1000, 50), "", "claude-code"); !verified(r) {
+		t.Errorf("the agent's own hook: %+v", r)
+	}
+	for name, r := range map[string]events.Record{
+		"another process of the user": report(peer(1000, 60), "", "claude-code"),
+		"another user":                report(peer(2000, 999), "", "claude-code"),
+		"another agent's name":        report(peer(1000, 50), "", "codex"),
+		"a sandbox nobody runs":       report(peer(1000, 50), "openshell", "codex"),
+		"an unknown process":          report(control.Peer{}, "", "claude-code"),
+	} {
+		if r.Enforced || !strings.Contains(r.Note, "not verified") {
+			t.Errorf("%s: recorded as verified: %+v", name, r)
+		}
+	}
+	box := control.Sandbox{Name: "authsec-codex-1", Runtime: "openshell", Agent: "codex"}
+	if _, err := boxes.report(box, peer(1000, 60), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if r := report(peer(1000, 60), "openshell", "codex"); !verified(r) {
+		t.Errorf("the sandbox's runner: %+v", r)
+	}
+	if r := report(peer(2000, 60), "openshell", "codex"); verified(r) {
+		t.Errorf("another user's report for the sandbox: %+v", r)
+	}
+}
+
+type nopCG struct{}
+
+func (nopCG) Ensure(string) error                    { return nil }
+func (nopCG) Move(_ string, pids []int) (int, error) { return len(pids), nil }
+func (nopCG) Freeze(string, bool) error              { return nil }
+func (nopCG) Remove(string) (bool, error)            { return false, nil }
+func (nopCG) Rel(n string) string                    { return n }
+func (nopCG) List() []string                         { return nil }
+
+type nopFW struct{}
+
+func (nopFW) Apply(string) error { return nil }
+func (nopFW) Remove() error      { return nil }
+
+// An agent under a policy cannot put itself, or a process it starts, under
+// another agent's looser policy.
+func TestEnforcedAgentCannotSwitchPolicy(t *testing.T) {
+	dir := t.TempDir()
+	for name, doc := range map[string]string{"claude": claudePolicy, "loose": `apiVersion: authsec.ai/v1
+kind: AgentPolicy
+agent: {id: loose}
+mode: enforce
+network: {default: allow}
+`} {
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := policy.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t)
+	eng := enforce.NewEngine(enforce.EngineConfig{Cgroups: nopCG{}, Firewall: nopFW{}, Members: func(top int) []int { return h.m.Members(top) }})
+	eng.SetPolicies(policy.NewSet(files))
+	h.m.deps.Enforcer = eng
+	h.m.Seed(h.snap)
+	var written []events.Record
+	force := func(uid, pid int, agent string) control.Response {
+		return handleCall(ctlCall{req: control.Request{Op: control.OpEnforcePID, PID: pid, Agent: agent}, peer: control.Peer{UID: uid, PID: pid, Known: true}},
+			eng, h.m, testSandboxes(), func(r events.Record) { written = append(written, r) }, func() {})
+	}
+	for _, pid := range []int{10, 11} { // the agent, and its child
+		if r := force(1000, pid, "loose"); r.OK || !strings.Contains(r.Error, "already under the policy of claude-code") {
+			t.Errorf("pid %d switched policy: %+v", pid, r)
+		}
+	}
+	if on, p := eng.Enforcing(10, "claude-code"); !on || p == nil || p.Agent.ID != "claude-code" {
+		t.Errorf("claude's policy was lost: %v %+v", on, p)
+	}
+	if len(written) != 2 || written[0].Action != "deny" || written[0].Agent.ID != "claude-code" || !strings.Contains(written[0].Note, "loose") {
+		t.Errorf("the attempts were not logged: %+v", written)
+	}
+	// Asking for the policy it already has changes nothing and succeeds.
+	if r := force(1000, 11, "claude-code"); !r.OK {
+		t.Errorf("same policy: %+v", r)
+	}
+	// A process outside any agent can still start one confined, and root
+	// can still move a process.
+	if r := force(1000, 5, "loose"); !r.OK {
+		t.Errorf("run --enforce from a shell: %+v", r)
+	}
+	if r := force(0, 11, "loose"); !r.OK {
+		t.Errorf("root: %+v", r)
+	}
+}
+
 func TestControlSocketRoundTrip(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("peer credentials are Linux only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no peer credentials here")
 	}
 	dir, err := os.MkdirTemp("", "ctl")
 	if err != nil {
@@ -173,7 +289,7 @@ func TestControlSocketRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go control.Serve(ctx, path, func(req control.Request, peer control.Peer) control.Response {
-		return control.OK(map[string]any{"op": req.Op, "uid": peer.UID, "pid": peer.PID, "known": peer.Known})
+		return control.OK(map[string]any{"op": req.Op, "uid": peer.UID, "pid": peer.PID, "known": peer.Known, "lineage": peer.Lineage})
 	})
 	var resp control.Response
 	for i := 0; i < 50; i++ {
@@ -186,14 +302,18 @@ func TestControlSocketRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Op    string
-		UID   int
-		PID   int
-		Known bool
+		Op      string
+		UID     int
+		PID     int
+		Known   bool
+		Lineage []int
 	}
 	_ = json.Unmarshal(resp.Data, &got)
 	if got.Op != "status" || !got.Known || got.UID != os.Getuid() || got.PID != os.Getpid() {
 		t.Errorf("peer = %+v", got)
+	}
+	if len(got.Lineage) < 2 || got.Lineage[0] != os.Getpid() || got.Lineage[1] != os.Getppid() {
+		t.Errorf("lineage = %v, want %d, %d, ...", got.Lineage, os.Getpid(), os.Getppid())
 	}
 	if st, _ := os.Stat(path); st.Mode().Perm() != 0o666 {
 		t.Errorf("socket mode %v", st.Mode().Perm())

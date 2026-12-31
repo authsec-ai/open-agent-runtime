@@ -120,6 +120,29 @@ func (c Cgroups) Procs(name string) []int {
 	return out
 }
 
+// GroupOf is the agent group a process is in, "" when it is in none.
+func (c Cgroups) GroupOf(pid int) string {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return ""
+	}
+	return groupIn(string(b))
+}
+
+// groupIn finds the agent group in a /proc/<pid>/cgroup file. The v2 line is
+// "0::/authsec/<group>"; a process may have made groups of its own below.
+func groupIn(procCgroup string) string {
+	for _, l := range strings.Split(procCgroup, "\n") {
+		rest, ok := strings.CutPrefix(l, "0::/"+CgroupParent+"/")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, "/")
+		return name
+	}
+	return ""
+}
+
 // Remove deletes an empty group. A group that still has processes is left
 // (its processes keep the policy) and reported as busy.
 func (c Cgroups) Remove(name string) (busy bool, err error) {

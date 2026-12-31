@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // macOS: no /proc. ps gives the table, lsof the TCP sockets. Both run with a
@@ -120,9 +122,17 @@ func get(pid int) (*Process, bool) {
 }
 
 func startTime(pid int) (uint64, bool) {
-	p, ok := get(pid)
-	if !ok {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(k.Proc.P_pid) != pid {
 		return 0, false
 	}
-	return uint64(p.Started.Unix()), true
+	return uint64(k.Proc.P_starttime.Sec), true
+}
+
+func parent(pid int) (int, bool) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(k.Proc.P_pid) != pid {
+		return 0, false
+	}
+	return int(k.Eproc.Ppid), true
 }

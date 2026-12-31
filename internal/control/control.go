@@ -1,6 +1,6 @@
 // Package control is the daemon's local control socket: one JSON request
 // per connection, one JSON response. The daemon checks the caller with
-// SO_PEERCRED: quarantine, release and reload need uid 0; a process may ask
+// SO_PEERCRED (LOCAL_PEERCRED on macOS): quarantine, release and reload need uid 0; a process may ask
 // to have itself enforced; anyone may report a decision (the Claude Code
 // hook runs as the user).
 package control
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/authsec-ai/open-agent-runtime/internal/events"
+	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 )
 
 // Ops.
@@ -70,7 +71,10 @@ type Response struct {
 // Peer is who is calling.
 type Peer struct {
 	UID, PID int
-	Known    bool // false where SO_PEERCRED is unavailable
+	Known    bool // false where the system does not say who is calling
+	// Lineage is the caller and its parents (proc.Lineage), read when it
+	// connected: a hook may be gone before its call is handled.
+	Lineage []int
 }
 
 // Privileged reports whether the peer is root.
@@ -192,6 +196,9 @@ func serveConn(c *net.UnixConn, handle func(Request, Peer) Response) {
 	_ = c.SetReadDeadline(time.Now().Add(readTimeout))
 	_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	peer := peerOf(c)
+	if peer.Known {
+		peer.Lineage = proc.Lineage(peer.PID)
+	}
 	var req Request
 	r := bufio.NewReader(&limited{c, maxRequest})
 	line, err := r.ReadBytes('\n')

@@ -104,7 +104,7 @@ func (env *progEnv) noted(substr string) bool {
 func TestProgramsRehearseWithoutNetworkEnforcement(t *testing.T) {
 	env := newProgEnv(t, time.Hour)
 	env.e.SetPolicies(setOf(t, programsDoc("monitor", "rehearse", env.dir+"/*")))
-	env.e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
+	env.e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	if err := env.e.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestProgramsRehearseWithoutNetworkEnforcement(t *testing.T) {
 func TestProgramsEnforceWaitsForCleanRehearsal(t *testing.T) {
 	env := newProgEnv(t, time.Hour)
 	env.e.SetPolicies(setOf(t, programsDoc("enforce", "enforce", env.dir+"/git")))
-	env.e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
+	env.e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	_ = env.e.Flush()
 	if s := env.only(t); s.mode != execguard.Rehearse {
 		t.Fatalf("enforce before rehearsal: %v", s)
@@ -158,7 +158,7 @@ func TestProgramsEnforceWaitsForCleanRehearsal(t *testing.T) {
 	env2 := &progEnv{g: newFakeGuard(), fw: &fakeFW{}, now: env.now, state: env.state}
 	e2 := env2.engine(time.Hour)
 	e2.SetPolicies(setOf(t, programsDoc("enforce", "enforce", env.dir+"/git")))
-	e2.AgentStarted(events.Agent{ID: "codex", PID: 300}, []int{300})
+	e2.AgentStarted(events.Agent{ID: "codex", PID: 300}, 0)
 	_ = e2.Flush()
 	if s := env2.only(t); s.mode != execguard.Enforce {
 		t.Errorf("restart forgot the rehearsal: %v", s)
@@ -186,7 +186,7 @@ func TestProgramsEnforceWaitsForCleanRehearsal(t *testing.T) {
 func TestProgramsListResolvedAgain(t *testing.T) {
 	env := newProgEnv(t, 0)
 	env.e.SetPolicies(setOf(t, programsDoc("enforce", "enforce", env.dir+"/*")))
-	env.e.AgentStarted(events.Agent{ID: "codex", PID: 200}, []int{200})
+	env.e.AgentStarted(events.Agent{ID: "codex", PID: 200}, 0)
 	_ = env.e.Flush()
 	s := env.only(t)
 	if s.mode != execguard.Enforce {

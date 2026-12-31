@@ -265,3 +265,11 @@ func startTime(pid int) (uint64, bool) {
 	v, err := strconv.ParseUint(f[19], 10, 64)
 	return v, err == nil
 }
+
+func parent(pid int) (int, bool) {
+	p, ok := readStat(filepath.Join("/proc", strconv.Itoa(pid)), pid, time.Time{})
+	if !ok {
+		return 0, false
+	}
+	return p.PPID, true
+}

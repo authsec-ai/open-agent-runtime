@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 // Deps are the monitor's view of the machine, injected for tests.
 type Deps struct {
 	Get      func(pid int) (*proc.Process, bool)
+	Parent   func(pid int) (int, bool) // nil: read from Get
 	Snapshot func() (*proc.Snapshot, error)
 	Track    func(pid int) // nil when polling
 	Untrack  func(pid int)
@@ -44,7 +46,9 @@ type Deps struct {
 // Enforcer is what the monitor needs from the enforcement engine
 // (*enforce.Engine).
 type Enforcer interface {
-	AgentStarted(a events.Agent, pids []int)
+	// AgentStarted: parent is the top pid of the agent it was started by
+	// (0: none).
+	AgentStarted(a events.Agent, parent int)
 	AgentStopped(pid int)
 	DNS(name string, ips []net.IP, ttl time.Duration)
 	Enforcing(top int, agentID string) (bool, *policy.Policy)
@@ -94,6 +98,15 @@ func NewMonitor(deps Deps, out func(events.Record), llm map[string]string) *Moni
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
+	if deps.Parent == nil {
+		deps.Parent = func(pid int) (int, bool) {
+			p, ok := deps.Get(pid)
+			if !ok || p == nil {
+				return 0, false
+			}
+			return p.PPID, true
+		}
+	}
 	if deps.Cwd == nil {
 		deps.Cwd = func(pid int) string {
 			d, _ := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
@@ -137,9 +150,47 @@ func (m *Monitor) Members(top int) []int {
 	return out
 }
 
+// Inside finds the agent named by id that a process is, or was started by,
+// given its lineage, and returns that agent's top pid (0: none). Agents can
+// be nested: every agent above the process counts.
+func (m *Monitor) Inside(lineage []int, id string) int {
+	return m.enclosing(lineage, func(a *events.Agent) bool { return a.ID == id })
+}
+
+// Within is the nearest agent a process is or was started by, nil when there
+// is none. Editors do not count: people work in their terminals.
+func (m *Monitor) Within(lineage []int) *events.Agent {
+	return m.agents[m.enclosing(lineage, func(a *events.Agent) bool { return !isEditor(a.Name) })]
+}
+
+func (m *Monitor) enclosing(lineage []int, is func(*events.Agent) bool) int {
+	for _, pid := range lineage {
+		for _, top := range []int{pid, m.member[pid]} {
+			if a := m.agents[top]; a != nil && is(a) {
+				return top
+			}
+		}
+	}
+	return 0
+}
+
+// isEditor: editors are followed for their network only.
+func isEditor(name string) bool { return strings.HasSuffix(name, "(AI features)") }
+
+// outerFirst orders agents so that one comes after the agent it runs in:
+// what holds the outer one is then known when the inner one starts.
+func outerFirst(as []recognise.Agent, snap *proc.Snapshot) []recognise.Agent {
+	depth := make(map[int]int, len(as))
+	for _, a := range as {
+		depth[a.PID] = len(snap.Ancestors(a.PID))
+	}
+	sort.SliceStable(as, func(i, j int) bool { return depth[as[i].PID] < depth[as[j].PID] })
+	return as
+}
+
 // Seed records the agents running now.
 func (m *Monitor) Seed(snap *proc.Snapshot) {
-	for _, a := range recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}) {
+	for _, a := range outerFirst(recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}), snap) {
 		m.start(a, "running when the sensor started")
 	}
 	if m.deps.Detect {
@@ -157,7 +208,7 @@ func (m *Monitor) Reconcile(snap *proc.Snapshot, polling bool) {
 			m.stop(pid, a)
 		}
 	}
-	for _, a := range recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}) {
+	for _, a := range outerFirst(recognise.Recognise(snap, recognise.Options{LLMAddrs: m.llm}), snap) {
 		if _, ok := m.agents[a.PID]; !ok {
 			m.start(a, "found by process scan")
 			continue
@@ -316,10 +367,10 @@ func (m *Monitor) exec(ev sensor.Event) {
 	sig, why := recognise.Match(p.Exe, p.Comm, p.Args)
 	if isMember {
 		parent := m.agents[root]
-		if sig != nil && parent != nil && sig.ID != parent.ID {
+		if ev.PID != root && sig != nil && parent != nil && sig.ID != parent.ID {
 			// An agent started another agent: the new one is followed on
-			// its own, with its processes.
-			delete(m.member, ev.PID)
+			// its own, with its processes. (An agent that execs another
+			// program stays the agent it was.)
 			m.startProcess(p, sig, why+fmt.Sprintf("; started by agent %s (pid %d)", parent.Name, root))
 			return
 		}
@@ -349,11 +400,11 @@ func (m *Monitor) start(a recognise.Agent, note string) {
 		return
 	}
 	ref := &events.Agent{ID: a.ID, Name: a.Name, PID: a.PID, User: a.User, Confidence: a.Confidence}
+	parent := m.startedBy(a.PID)
 	m.agents[a.PID] = ref
 	m.member[a.PID] = a.PID
-	// Editors are followed for their network only: tracking every editor
-	// process's file opens would log all editing.
-	editor := strings.HasSuffix(a.Name, "(AI features)")
+	// Tracking every editor process's file opens would log all editing.
+	editor := isEditor(a.Name)
 	if m.deps.Track != nil && !editor {
 		m.deps.Track(a.PID)
 		m.kernel[a.PID] = true
@@ -371,12 +422,14 @@ func (m *Monitor) start(a recognise.Agent, note string) {
 			Title: a.Name + " is running", Evidence: a.Evidence}, ref)
 	}
 	if m.deps.Enforcer != nil {
-		pids := []int{a.PID}
-		for _, c := range a.Children {
-			pids = append(pids, c.PID)
-		}
-		m.deps.Enforcer.AgentStarted(*ref, pids)
+		m.deps.Enforcer.AgentStarted(*ref, parent)
 	}
+}
+
+// startedBy is the top pid of the agent a process belongs to or was started
+// by, 0 when there is none.
+func (m *Monitor) startedBy(pid int) int {
+	return m.enclosing(proc.LineageOf(pid, m.deps.Parent), func(*events.Agent) bool { return true })
 }
 
 func (m *Monitor) stop(pid int, a *events.Agent) {

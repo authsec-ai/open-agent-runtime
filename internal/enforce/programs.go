@@ -97,6 +97,13 @@ func listHash(p *policy.Policy) string {
 	return hex.EncodeToString(h[:8])
 }
 
+func (r *rehearsal) cleanSince() time.Time {
+	if r.LastRefusal.After(r.Since) {
+		return r.LastRefusal
+	}
+	return r.Since
+}
+
 // guardMode is the mode the guard applies to a policy: enforce only once
 // the list has rehearsed cleanly for MinRehearsal.
 func (e *Engine) guardMode(p *policy.Policy) execguard.Mode {
@@ -117,10 +124,7 @@ func (e *Engine) guardMode(p *policy.Policy) execguard.Mode {
 		e.sayPrograms(p.Agent.ID, "rehearse", fmt.Sprintf("programs of %s: rehearsing (refusals are logged, nothing is refused)", p.Agent.ID))
 		return execguard.Rehearse
 	}
-	from := r.Since
-	if r.LastRefusal.After(from) {
-		from = r.LastRefusal
-	}
+	from := r.cleanSince()
 	if left := e.cfg.MinRehearsal - now.Sub(from); left > 0 {
 		why := fmt.Sprintf("programs of %s: enforce waits for a clean rehearsal; rehearsing until %s (%s without a refusal)",
 			p.Agent.ID, from.Add(e.cfg.MinRehearsal).Local().Format("Jan 2 15:04"), e.cfg.MinRehearsal)
@@ -240,7 +244,7 @@ func (e *Engine) syncPrograms() {
 	}
 	for _, g := range e.retired {
 		if g.active || g.exec {
-			add(g, g.agent.ID)
+			add(g, g.policy)
 		}
 	}
 	for cg := range e.prog.applied {

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,8 +49,11 @@ type Engine struct {
 	groups  map[int]*group   // groups of running instances by top pid
 	retired []*group         // groups of stopped instances, removed once empty
 	forced  map[int]instance // run --enforce registrations (agent.ID is the policy)
-	qAgents map[string]bool  // quarantined agent ids (persisted)
-	qPIDs   map[int]bool     // quarantined instances
+	// stays: instances started inside an enforced group, which they stay in
+	// under that group's policy (top pid -> group).
+	stays   map[int]*group
+	qAgents map[string]bool // quarantined agent ids (persisted)
+	qPIDs   map[int]bool    // quarantined instances
 	dns     map[string]map[string]time.Time
 
 	dirty      bool
@@ -68,6 +72,7 @@ type instance struct {
 
 type group struct {
 	agent       events.Agent
+	policy      string // the policy's id: what it stays under once its agent has exited
 	top         int
 	start       uint64
 	name        string
@@ -88,6 +93,10 @@ type EngineConfig struct {
 	// Members returns an instance's processes now (top first); nil means
 	// just the top.
 	Members func(top int) []int
+	// GroupOf is the name of the agent group a process is in now, "" when it
+	// is in none (nil: only Members is asked). Unlike Members it also knows
+	// processes whose agent has exited.
+	GroupOf func(pid int) string
 	// Alive returns a process's start time, false when it is gone.
 	Alive func(pid int) (uint64, bool)
 	// DestroySockets closes the TCP and UDP sockets the processes hold
@@ -114,7 +123,7 @@ func NewEngine(c EngineConfig) *Engine {
 		c.Log = func(events.Record) {}
 	}
 	e := &Engine{cfg: c, lastGood: map[string]*policy.Policy{}, lastGoodPath: map[string]string{}, known: map[int]instance{}, groups: map[int]*group{},
-		forced: map[int]instance{}, qAgents: map[string]bool{}, qPIDs: map[int]bool{}, dns: map[string]map[string]time.Time{},
+		forced: map[int]instance{}, stays: map[int]*group{}, qAgents: map[string]bool{}, qPIDs: map[int]bool{}, dns: map[string]map[string]time.Time{},
 		tableEmpty: true, prog: newProgState()}
 	e.loadState()
 	if e.Active() {
@@ -139,8 +148,13 @@ func (e *Engine) SetPolicies(s policy.Set) {
 		}
 	}
 	e.set = s
-	for top := range e.known {
-		_ = e.evaluate(top, false)
+	// The groups others stay in come first: those follow what they do.
+	for _, inner := range []bool{false, true} {
+		for top := range e.known {
+			if (e.stays[top] != nil) == inner {
+				_ = e.evaluate(top, false)
+			}
+		}
 	}
 	e.dirty = true
 }
@@ -171,10 +185,13 @@ func (e *Engine) policyFile(agentID string) string {
 }
 
 // policyID is the policy an instance is enforced by: the one a re-run asked
-// for, else the recognised agent's.
+// for, else that of the group it was started in, else the recognised agent's.
 func (e *Engine) policyID(top int) string {
 	if f, ok := e.forced[top]; ok {
 		return f.agent.ID
+	}
+	if h := e.outer(top); h != nil {
+		return e.groupPolicy(h)
 	}
 	return e.known[top].agent.ID
 }
@@ -183,15 +200,80 @@ func (e *Engine) policyID(top int) string {
 // block) and the policy that applies.
 func (e *Engine) Enforcing(top int, agentID string) (bool, *policy.Policy) {
 	f, forced := e.forced[top]
-	if forced {
+	g, h := e.groups[top], e.outer(top)
+	switch {
+	case forced:
 		agentID = f.agent.ID
+	case h != nil:
+		agentID = e.groupPolicy(h)
+		if g == nil {
+			g = h
+		}
 	}
 	p := e.Policy(agentID)
-	g := e.groups[top]
 	if g == nil || !g.active || !e.Active() {
 		return false, p
 	}
-	return forced || g.quarantined || (p != nil && p.Mode == policy.Enforce), p
+	return forced || h != nil || g.quarantined || (p != nil && p.Mode == policy.Enforce), p
+}
+
+// holds reports whether a group's rules block anything: a programs list that
+// is only rehearsed does not.
+func (e *Engine) holds(g *group) bool {
+	return g.active || g.quarantined
+}
+
+// groupPolicy is the id of the policy a group is under.
+func (e *Engine) groupPolicy(g *group) string {
+	if e.groups[g.top] == g {
+		return e.policyID(g.top)
+	}
+	return g.policy
+}
+
+// outer is the group an instance was started in and stays under, nil when it
+// has its own policy.
+func (e *Engine) outer(top int) *group {
+	h := e.stays[top]
+	if h == nil || !e.holds(h) {
+		return nil
+	}
+	return h
+}
+
+// holder is the group that holds a process: the one the kernel says it is
+// in, else the one of the instance it belongs to or was started by (it may
+// not have been moved yet). nil when nothing holds it.
+func (e *Engine) holder(pid, parent int) *group {
+	if e.cfg.GroupOf != nil {
+		if in := e.cfg.GroupOf(pid); in != "" {
+			for _, g := range append(e.groupList(), e.retired...) {
+				if g.name == in && e.holds(g) {
+					return g
+				}
+			}
+		}
+	}
+	of := func(top int) *group {
+		if g := e.groups[top]; g != nil && e.holds(g) {
+			return g
+		}
+		return e.outer(top)
+	}
+	if g := of(pid); g != nil {
+		return g
+	}
+	if g := of(parent); g != nil {
+		return g
+	}
+	for top := range e.known {
+		if slices.Contains(e.members(top), pid) {
+			if g := of(top); g != nil {
+				return g
+			}
+		}
+	}
+	return nil
 }
 
 func (e *Engine) startOf(pid int) uint64 {
@@ -203,8 +285,10 @@ func (e *Engine) startOf(pid int) uint64 {
 }
 
 // AgentStarted puts an agent into enforcement if its policy or a
-// quarantine says so.
-func (e *Engine) AgentStarted(a events.Agent, _ []int) {
+// quarantine says so. An agent started inside a group that is enforced stays
+// under that group's policy, whatever it is called: a program's name must not
+// be a way out. parent is the top pid of the agent it was started by.
+func (e *Engine) AgentStarted(a events.Agent, parent int) {
 	start := e.startOf(a.PID)
 	if f, ok := e.forced[a.PID]; ok && f.start != 0 && start != 0 && f.start != start {
 		delete(e.forced, a.PID) // the pid was reused
@@ -212,7 +296,19 @@ func (e *Engine) AgentStarted(a events.Agent, _ []int) {
 	if g := e.groups[a.PID]; g != nil && g.start != start {
 		e.retire(a.PID)
 	}
+	if k, ok := e.known[a.PID]; ok && k.start != start {
+		delete(e.stays, a.PID)
+	}
 	e.known[a.PID] = instance{agent: a, start: start}
+	if _, forced := e.forced[a.PID]; !forced && e.groups[a.PID] == nil && e.Active() {
+		if h := e.holder(a.PID, parent); h != nil {
+			e.stays[a.PID] = h
+			if id := e.groupPolicy(h); id != a.ID {
+				e.cfg.Log(events.Record{Type: events.Decision, Kind: "agent", Action: "enforce", Agent: &a, PID: a.PID, Enforced: true, Source: "daemon",
+					Note: "started inside " + id + ", so it stays under the policy of " + id})
+			}
+		}
+	}
 	_ = e.evaluate(a.PID, false)
 }
 
@@ -222,6 +318,7 @@ func (e *Engine) AgentStopped(pid int) {
 	delete(e.qPIDs, pid)
 	delete(e.forced, pid)
 	e.retire(pid)
+	delete(e.stays, pid)
 }
 
 func (e *Engine) retire(top int) {
@@ -260,7 +357,45 @@ func (e *Engine) Force(pid int, agentID string) error {
 		delete(e.forced, pid)
 		return err
 	}
-	return e.Flush()
+	if err := e.Flush(); err != nil {
+		return err
+	}
+	if e.dirty {
+		// Flush is waiting after a failure: the rules are not in place.
+		return fmt.Errorf("the rules could not be applied yet: %s", e.LastError)
+	}
+	return nil
+}
+
+// Owner is the agent whose group a process is in, whether or not the group
+// blocks anything now, else the agent of what holds it. It finds a process
+// that no longer has its agent among its parents. A group an earlier daemon
+// left is named by the group until its agent is found again.
+func (e *Engine) Owner(pid int) (events.Agent, bool) {
+	if e.cfg.GroupOf != nil {
+		if in := e.cfg.GroupOf(pid); in != "" {
+			for _, g := range append(e.groupList(), e.retired...) {
+				if g.name == in && g.agent.ID != "" {
+					return g.agent, true
+				}
+			}
+			return events.Agent{ID: in}, true
+		}
+	}
+	if g := e.holder(pid, 0); g != nil {
+		return g.agent, true
+	}
+	return events.Agent{}, false
+}
+
+// Held reports whether a process is under rules that block, and which: the
+// policy's id, and whether it is quarantined.
+func (e *Engine) Held(pid int) (policyID string, quarantined, held bool) {
+	g := e.holder(pid, 0)
+	if g == nil {
+		return "", false, false
+	}
+	return e.groupPolicy(g), g.quarantined, true
 }
 
 // Quarantine freezes and isolates agents: by id (every instance, now and
@@ -409,9 +544,15 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 	p := e.Policy(e.policyID(top))
 	_, forced := e.forced[top]
 	q := e.quarantinedInst(top)
-	wantNet := q || forced || (p != nil && p.Mode == policy.Enforce)
+	g, h := e.groups[top], e.outer(top)
+	if h != nil && !forced && !q && g == nil {
+		// Its processes belong in the group it was started in. Nothing is
+		// moved out of it.
+		_, err := e.cfg.Cgroups.Move(h.name, e.loose(h, e.members(top)))
+		return err
+	}
+	wantNet := q || forced || (h != nil && h.active) || (p != nil && p.Mode == policy.Enforce)
 	wantExec := e.programsOn() && wantsPrograms(p)
-	g := e.groups[top]
 	if !wantNet && !wantExec {
 		if g != nil && (g.active || g.exec) {
 			g.active, g.exec = false, false
@@ -431,8 +572,11 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 		g = &group{agent: inst.agent, top: top, start: inst.start, name: name}
 		e.groups[top] = g
 	}
-	g.agent = inst.agent
+	g.agent, g.policy = inst.agent, e.policyID(top)
 	pids := e.members(top)
+	if !q {
+		pids = e.loose(g, pids)
+	}
 	moved, err := e.cfg.Cgroups.Move(g.name, pids)
 	if moved == 0 {
 		if err == nil {
@@ -460,6 +604,28 @@ func (e *Engine) evaluate(top int, beforeExec bool) error {
 	g.active, g.exec = wantNet, wantExec
 	e.dirty = true
 	return nil
+}
+
+// loose leaves out the processes another group already holds (an instance
+// started inside this one and enforced on its own): moving them back and forth
+// would leave them under whichever group moved last.
+func (e *Engine) loose(g *group, pids []int) []int {
+	if e.cfg.GroupOf == nil {
+		return pids
+	}
+	held := map[string]bool{}
+	for _, o := range append(e.groupList(), e.retired...) {
+		if o != g && e.holds(o) {
+			held[o.name] = true
+		}
+	}
+	var out []int
+	for _, pid := range pids {
+		if pid == g.top || !held[e.cfg.GroupOf(pid)] {
+			out = append(out, pid)
+		}
+	}
+	return out
 }
 
 func (e *Engine) members(top int) []int {
@@ -598,7 +764,16 @@ func (e *Engine) Tick() {
 	if e.Active() {
 		for top, g := range e.groups {
 			if g.active || g.exec {
-				_, _ = e.cfg.Cgroups.Move(g.name, e.members(top))
+				pids := e.members(top)
+				if !g.quarantined {
+					pids = e.loose(g, pids)
+				}
+				_, _ = e.cfg.Cgroups.Move(g.name, pids)
+			}
+		}
+		for top := range e.stays {
+			if h := e.outer(top); h != nil && e.groups[top] == nil {
+				_, _ = e.cfg.Cgroups.Move(h.name, e.loose(h, e.members(top)))
 			}
 		}
 	}
@@ -664,7 +839,7 @@ func (e *Engine) Rules() []NetRules {
 	}
 	for _, g := range e.retired {
 		if g.active || g.quarantined {
-			add(g, g.agent.ID)
+			add(g, g.policy)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -836,6 +1011,16 @@ func (e *Engine) Status() Status {
 		id := e.policyID(top)
 		s.Enforced = append(s.Enforced, GroupStatus{Agent: g.agent, Group: g.name, Policy: id,
 			Quarantined: g.quarantined, Forced: forced, Allowed: len(r.Allow), ProgramsOnly: !g.active,
+			PolicyFile: e.policyFile(id), DefaultAllow: r.DefaultAllow, Denied: len(r.Deny)})
+	}
+	for top := range e.stays {
+		h := e.outer(top)
+		if h == nil || e.groups[top] != nil {
+			continue
+		}
+		r, id := rules[h.name], e.groupPolicy(h)
+		s.Enforced = append(s.Enforced, GroupStatus{Agent: e.known[top].agent, Group: h.name, Policy: id,
+			Quarantined: h.quarantined, Allowed: len(r.Allow), ProgramsOnly: !h.active,
 			PolicyFile: e.policyFile(id), DefaultAllow: r.DefaultAllow, Denied: len(r.Deny)})
 	}
 	s.Programs = e.programStatus()

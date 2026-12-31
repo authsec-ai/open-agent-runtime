@@ -56,6 +56,31 @@ func Get(pid int) (*Process, bool) { return get(pid) }
 // start time is a different process.
 func StartTime(pid int) (uint64, bool) { return startTime(pid) }
 
+// Parent returns a process's parent. It reads nothing else of the process,
+// so it is cheap enough to ask for every caller of the control socket.
+func Parent(pid int) (int, bool) { return parent(pid) }
+
+// MaxLineage bounds Lineage.
+const MaxLineage = 32
+
+// Lineage is a process followed by its parents, nearest first, without init.
+// It is cut at MaxLineage.
+func Lineage(pid int) []int { return LineageOf(pid, Parent) }
+
+// LineageOf is Lineage with the parent lookup given.
+func LineageOf(pid int, parent func(int) (int, bool)) []int {
+	var out []int
+	for pid > 1 && len(out) < MaxLineage {
+		out = append(out, pid)
+		p, ok := parent(pid)
+		if !ok {
+			break
+		}
+		pid = p
+	}
+	return out
+}
+
 // Children returns the direct children of pid, sorted by pid.
 func (s *Snapshot) Children(pid int) []*Process {
 	var out []*Process
