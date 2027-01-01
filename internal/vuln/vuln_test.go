@@ -198,3 +198,88 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+// Only the server itself counts: a loader, a runner or a file it is handed is
+// another package, and its clean result would read as the server's.
+func TestServerFrom(t *testing.T) {
+	dir := t.TempDir()
+	nm := filepath.Join(dir, "node_modules")
+	file := func(pkg string) string {
+		write(t, filepath.Join(nm, pkg, "package.json"), `{"name":"`+pkg+`","version":"1.0.0"}`)
+		return write(t, filepath.Join(nm, pkg, "cli.js"), "")
+	}
+	server, tsx, dotenv := file("server"), file("tsx"), file("dotenv")
+	own := write(t, filepath.Join(dir, "own.ts"), "")
+	for _, c := range []struct {
+		command string
+		args    []string
+		want    string
+	}{
+		{"node", []string{server}, "server"},
+		{"/usr/bin/node", []string{"--no-warnings", "-r", dotenv, "--import=" + tsx, server, dotenv}, "server"},
+		{"node", []string{"--import", dotenv, own}, ""},
+		{"node", []string{tsx, own}, ""},
+		{"node", []string{own, server}, ""},
+		{"node", []string{"-e", "x", server}, ""},
+		{"bun", []string{"run", server}, "server"},
+		{"python3.12", []string{"-m", "server", server}, ""},
+		{server, []string{dotenv}, "server"},
+		{tsx, []string{own}, ""},
+		{"/bin/sh", []string{server}, ""},
+	} {
+		if got := serverFrom(c.command, c.args); got.Package != c.want {
+			t.Errorf("%s %v = %+v", c.command, c.args, got)
+		}
+	}
+	if got := fromLaunch("npx", "tsx@4.0.0"); got.Package != "" {
+		t.Errorf("npx tsx = %+v", got)
+	}
+}
+
+func TestPythonCommandsOnly(t *testing.T) {
+	env := t.TempDir()
+	cmd := write(t, filepath.Join(env, "bin", "openai"), "")
+	site := filepath.Join(env, "lib", "python3.12", "site-packages")
+	write(t, filepath.Join(site, "aaa-1.0.dist-info", "entry_points.txt"), "[instrumentor]\nopenai = aaa:X\n")
+	if got, ok := pythonPackageOf(cmd); ok {
+		t.Errorf("a plugin: %+v", got)
+	}
+	write(t, filepath.Join(site, "openai-1.2.0.dist-info", "entry_points.txt"), "[plugins]\nx = y\n\n[console_scripts]\r\nopenai = openai:main\r\n")
+	if got, _ := pythonPackageOf(cmd); got.Package != "openai" || got.Version != "1.2.0" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestBrewCopilot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Homebrew")
+	}
+	want := agentPackages["copilot"]
+	if got := fromPaths(want, []string{"/opt/homebrew/Cellar/copilot-cli/1.34.1/bin/copilot"}); got.Version != "" {
+		t.Errorf("another vendor's: %+v", got)
+	}
+	if got := fromPaths(want, []string{"/opt/homebrew/Caskroom/copilot-cli/1.0.1/copilot"}); got.Version != "1.0.1" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestUpdateTo(t *testing.T) {
+	adv := func(id, events string) string {
+		return `{"id":"` + id + `","affected":[{"package":{"ecosystem":"npm","name":"x"},"ranges":[{"type":"SEMVER","events":[` + events + `]}]}]}`
+	}
+	two := adv("A", `{"introduced":"0"},{"fixed":"1.2.0"},{"introduced":"2.0.0"},{"fixed":"2.5.0"}`)
+	for _, c := range []struct{ name, vulns, want string }{
+		{"one", two, "1.2.0"},
+		{"the other's fix is affected", two + "," + adv("B", `{"introduced":"0"},{"fixed":"2.1.0"}`), "2.5.0"},
+		{"order", adv("B", `{"introduced":"0"},{"fixed":"2.1.0"}`) + "," + two, "2.5.0"},
+		{"one has no fix", adv("B", `{"introduced":"0"}`) + "," + two, "1.2.0"},
+		{"none has", adv("B", `{"introduced":"0"},{"last_affected":"1.9.0"}`), ""},
+		{"no version is free", adv("A", `{"introduced":"0"},{"fixed":"1.2.0"},{"introduced":"2.0.0"}`) + "," + adv("B", `{"introduced":"0"},{"fixed":"2.1.0"}`), ""},
+	} {
+		got, _ := check(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"vulns":[` + c.vulns + `]}`)) },
+			Component{Ecosystem: NPM, Package: "x", Version: "1.0.0"})
+		if got.UpdateTo != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got.UpdateTo, c.want)
+		}
+	}
+}

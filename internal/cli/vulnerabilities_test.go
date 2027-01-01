@@ -82,3 +82,17 @@ func TestVulnerabilities(t *testing.T) {
 		}
 	}
 }
+
+// A name from someone's settings can't draw a result of its own.
+func TestVulnerabilitiesTableIsPlain(t *testing.T) {
+	var out bytes.Buffer
+	r := &vulnerabilitiesReport{Database: "x", Components: []vuln.Component{{Names: []string{"a\x1b[2K\n    no known vulnerabilities"},
+		Package: "a", Version: "1.0.0", Where: []string{"/p\x1b[1m\r\nq"}, Error: "down"}}}
+	if err := vulnerabilitiesTable(&out, r, ""); err != nil {
+		t.Fatal(err)
+	}
+	s := out.String()
+	if strings.ContainsAny(s, "\x1b\r") || strings.Contains(s, "\n    no known") || !strings.Contains(s, "1 could not be looked up") {
+		t.Errorf("%q", s)
+	}
+}

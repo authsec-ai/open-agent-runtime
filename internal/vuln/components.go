@@ -28,6 +28,7 @@ type Component struct {
 	Package   string   `json:"package,omitempty"`
 	Version   string   `json:"version,omitempty"` // "" when it could not be told
 	Where     []string `json:"where"`
+	UpdateTo  string   `json:"update_to,omitempty"` // the lowest version free of all that have a fix
 	// Checked: the database answered for this version.
 	Checked         bool            `json:"checked"`
 	Error           string          `json:"error,omitempty"` // why it was not checked
@@ -61,7 +62,57 @@ var (
 	claudeBuild = regexp.MustCompile(`[/\\](?:claude[/\\]versions[/\\]|anthropic\.claude-code-)([0-9]+\.[0-9]+\.[0-9]+)`)
 	brewBuild   = regexp.MustCompile(`/(?:Caskroom|Cellar)/([a-z-]+)/([0-9]+\.[0-9]+\.[0-9]+)(?:_[0-9]+)?/`)
 	pyRuns      = regexp.MustCompile(`[-_.]+`)
+	interpreter = regexp.MustCompile(`^(node|nodejs|bun|deno|pythonw?[0-9.]*)$`)
 )
+
+// runners only start what their arguments name. Their own version says nothing
+// about the server, so a server started by one has no known package.
+var runners = map[string]bool{
+	"npm": true, "npx": true, "pnpm": true, "yarn": true, "bun": true, "corepack": true, "tsx": true, "ts-node": true,
+	"ts-node-dev": true, "vite-node": true, "nodemon": true, "pm2": true, "cross-env": true, "dotenv-cli": true,
+	"dotenvx": true, "@dotenvx/dotenvx": true, "concurrently": true,
+	"uv": true, "pipx": true, "poetry": true, "pdm": true, "hatch": true, "uvicorn": true, "gunicorn": true,
+	"hypercorn": true, "debugpy": true, "mcp": true, "fastmcp": true,
+}
+
+// scriptValueFlags are the interpreters' options whose value is the next argument.
+var scriptValueFlags = map[string]bool{
+	"-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true, "--preload": true,
+	"--env-file": true, "-C": true, "--conditions": true, "--title": true, "--config": true, "--cwd": true,
+	"--import-map": true, "-W": true, "-X": true,
+}
+
+// programOf is the file that command and args run: for an interpreter its
+// script, "" when it is given code or a module's name instead.
+func programOf(command string, args []string) string {
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(command, `\`, "/")))
+	if !interpreter.MatchString(strings.TrimSuffix(base, ".exe")) {
+		return command
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-e" || a == "--eval" || a == "-p" || a == "--print" || a == "-c" || a == "-m":
+			return ""
+		case scriptValueFlags[a]:
+			i++
+		case strings.HasPrefix(a, "-"):
+		case a == "run" && (strings.HasPrefix(base, "bun") || strings.HasPrefix(base, "deno")):
+		default:
+			return a
+		}
+	}
+	return ""
+}
+
+// serverFrom is the package of the MCP server that command and args run.
+func serverFrom(command string, args []string) Component {
+	c := fromPaths(Component{}, []string{programOf(command, args)})
+	if runners[c.Package] {
+		return Component{}
+	}
+	return c
+}
 
 // Found is what a machine was seen to have.
 type Found struct {
@@ -81,8 +132,8 @@ func Components(f Found) []Component {
 		}
 		l.add(fromPaths(agentPackages[a.ID], append([]string{a.Exe}, a.Args...)), a.Name, "running")
 		for _, c := range a.Children {
-			if c.Role == "mcp_server" {
-				l.add(fromPaths(Component{}, c.Args), c.Name, "running, started by "+a.Name)
+			if c.Role == "mcp_server" && len(c.Args) > 0 {
+				l.add(serverFrom(c.Args[0], c.Args[1:]), c.Name, "running, started by "+a.Name)
 			}
 		}
 	}
@@ -112,7 +163,7 @@ func Components(f Found) []Component {
 		case launcher != "":
 			l.add(fromLaunch(launcher, pkg), m.Name, m.Path)
 		case command != "": // one reached by URL runs elsewhere
-			l.add(fromPaths(Component{}, append([]string{command}, args...)), m.Name, m.Path)
+			l.add(serverFrom(command, args), m.Name, m.Path)
 		}
 	}
 	// What can be looked up comes first.
@@ -173,7 +224,8 @@ func fromPaths(want Component, paths []string) Component {
 			want.Version = m[1]
 			return want
 		}
-		if m := brewBuild.FindStringSubmatch(p); m != nil && want.Package != "" && brewNames[m[1]] == want.Package {
+		if m := brewBuild.FindStringSubmatch(p); m != nil && want.Package != "" && brewNames[m[1]] == want.Package &&
+			(m[1] != "copilot-cli" || strings.Contains(p, "/Caskroom/")) { // the formula of that name is AWS's
 			want.Version = m[2]
 			return want
 		}
@@ -241,8 +293,12 @@ func pythonPackageOf(p string) (Component, bool) {
 			if err != nil {
 				continue
 			}
+			commands := false
 			for _, line := range strings.Split(string(f.Data), "\n") {
-				if k, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == strings.TrimSuffix(cmd, ".exe") {
+				if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
+					commands = line == "[console_scripts]" || line == "[gui_scripts]"
+				}
+				if k, _, ok := strings.Cut(line, "="); ok && commands && strings.TrimSpace(k) == strings.TrimSuffix(cmd, ".exe") {
 					return Component{Ecosystem: PyPI, Package: pypiName(name), Version: ver}, true
 				}
 			}
@@ -270,7 +326,7 @@ func fromLaunch(launcher, pkg string) Component {
 		if i := strings.LastIndex(pkg, "@"); i > 0 {
 			name, ver = pkg[:i], pkg[i+1:]
 		}
-		if !npmName.MatchString(name) {
+		if !npmName.MatchString(name) || runners[name] {
 			return Component{}
 		}
 		if !npmExact.MatchString(ver) || len(ver) > 64 {
@@ -283,8 +339,8 @@ func fromLaunch(launcher, pkg string) Component {
 			name, ver, _ = strings.Cut(pkg, "@")
 		}
 		name, _, _ = strings.Cut(strings.TrimSpace(name), "[")
-		if !pyName.MatchString(name) {
-			return Component{} // a path, a URL or a range
+		if !pyName.MatchString(name) || runners[pypiName(name)] {
+			return Component{} // a path, a URL or a range, or only a runner
 		}
 		if ver = strings.TrimSpace(ver); !version.MatchString(ver) {
 			ver = ""

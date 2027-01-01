@@ -121,6 +121,8 @@ func runVulnerabilities(ctx context.Context, w io.Writer, r *vulnerabilitiesRepo
 	switch {
 	case err != nil:
 		return ioErr(err)
+	case hit && failed > 0:
+		return &ExitError{Code: ExitSignal, Err: fmt.Errorf("found a known vulnerability of severity %s or worse, and %d could not be looked up", failOn, failed)}
 	case hit:
 		return &ExitError{Code: ExitSignal, Err: fmt.Errorf("found a known vulnerability of severity %s or worse", failOn)}
 	case failed > 0:
@@ -131,13 +133,17 @@ func runVulnerabilities(ctx context.Context, w io.Writer, r *vulnerabilitiesRepo
 
 func vulnerabilitiesTable(w io.Writer, r *vulnerabilitiesReport, home string) error {
 	b := &strings.Builder{}
-	checked, bad, total, unknown := 0, 0, 0, 0
+	checked, bad, total, unknown, failed := 0, 0, 0, 0, 0
 	for _, c := range r.Components {
-		where := make([]string, len(c.Where))
+		// Names and paths come from settings and processes, also of other users.
+		where, names := make([]string, len(c.Where)), make([]string, len(c.Names))
 		for i, p := range c.Where {
-			where[i] = report.Tilde(p, home)
+			where[i] = vuln.Printable(report.Tilde(p, home), 500)
 		}
-		head := strings.Join(c.Names, ", ")
+		for i, n := range c.Names {
+			names[i] = vuln.Printable(n, 100)
+		}
+		head := strings.Join(names, ", ")
 		switch {
 		case c.Package == "":
 			head += "  (package not known)"
@@ -155,27 +161,25 @@ func vulnerabilitiesTable(w io.Writer, r *vulnerabilitiesReport, home string) er
 		}
 		switch {
 		case c.Error != "":
+			failed++
 			fmt.Fprintf(b, "    NOT CHECKED: %s\n", c.Error)
 		case c.Checked && len(c.Vulnerabilities) == 0:
 			b.WriteString("    no known vulnerabilities\n")
 		case len(c.Vulnerabilities) > 0:
 			bad++
 			total += len(c.Vulnerabilities)
-			update, unfixed := "", 0
+			unfixed := 0
 			for _, v := range c.Vulnerabilities {
 				fix := "no fixed version listed"
 				if v.FixedIn == "" {
 					unfixed++
 				} else {
 					fix = "fixed in " + v.FixedIn
-					if update == "" || vuln.Compare(v.FixedIn, update) > 0 {
-						update = v.FixedIn
-					}
 				}
 				fmt.Fprintf(b, "    %-8s  %s  %s  (%s)\n", strings.ToUpper(v.Severity), v.ID, v.Summary, fix)
 			}
-			if update != "" {
-				fmt.Fprintf(b, "    Update to %s or later", update)
+			if c.UpdateTo != "" {
+				fmt.Fprintf(b, "    Update to %s", c.UpdateTo)
 				if unfixed > 0 {
 					fmt.Fprintf(b, "; %d of these have no fixed version listed", unfixed)
 				}
@@ -192,6 +196,9 @@ func vulnerabilitiesTable(w io.Writer, r *vulnerabilitiesReport, home string) er
 		fmt.Fprintf(b, "%d known vulnerabilities in %d of the %d checked", total, bad, checked)
 		if unknown > 0 {
 			fmt.Fprintf(b, "; %d could not be checked because the version is not known", unknown)
+		}
+		if failed > 0 {
+			fmt.Fprintf(b, "; %d could not be looked up, so the list is incomplete", failed)
 		}
 		b.WriteString(".\n")
 	}

@@ -37,7 +37,7 @@ func analyzeLaunch(command string, args []string) (l launch, ok bool) {
 			}
 			a = a[1:]
 		}
-		pkg := firstPositional(a, map[string]bool{"--from": true, "--python": true, "--with": true, "--spec": true}, "--from", "--spec")
+		pkg := firstPositional(a, pyValueFlags, "--from", "--spec")
 		return launch{Launcher: base, Package: pkg, Pinned: pyPinned(pkg)}, pkg != ""
 	case "docker", "podman":
 		if len(args) == 0 || args[0] != "run" {
@@ -56,7 +56,8 @@ func npmPackage(args []string) string {
 }
 
 // firstPositional returns the first argument that is not a flag or a flag's
-// value. When a flag in prefer appears, its value wins.
+// value. When a flag in prefer comes before it, that flag's value wins; what
+// follows it belongs to the program being run.
 func firstPositional(args []string, valueFlags map[string]bool, prefer ...string) string {
 	isPreferred := map[string]bool{}
 	for _, p := range prefer {
@@ -64,7 +65,6 @@ func firstPositional(args []string, valueFlags map[string]bool, prefer ...string
 			isPreferred[p] = true
 		}
 	}
-	first := ""
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if strings.HasPrefix(a, "-") {
@@ -82,11 +82,9 @@ func firstPositional(args []string, valueFlags map[string]bool, prefer ...string
 			}
 			continue
 		}
-		if first == "" {
-			first = a
-		}
+		return a
 	}
-	return first
+	return ""
 }
 
 func npmPinned(pkg string) bool {
@@ -117,6 +115,13 @@ func imagePinned(img string) bool {
 	last := img[strings.LastIndex(img, "/")+1:]
 	i := strings.LastIndex(last, ":")
 	return i > 0 && last[i+1:] != "latest"
+}
+
+var pyValueFlags = map[string]bool{
+	"--from": true, "--spec": true, "-p": true, "--python": true, "--with": true, "--with-editable": true,
+	"--with-requirements": true, "-i": true, "--index-url": true, "--extra-index-url": true, "--index": true,
+	"--default-index": true, "--pip-args": true, "--env-file": true, "--directory": true, "--project": true,
+	"--cache-dir": true, "--config-file": true,
 }
 
 var dockerValueFlags = map[string]bool{

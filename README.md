@@ -313,7 +313,7 @@ open-agent-runtime vulnerabilities --online --fail-on high --json
 git  mcp-server-git 2025.12.18
     ~/work/shop/.mcp.json
     MEDIUM    CVE-2026-27735  mcp-server-git : Path traversal in git_add allows ...  (fixed in 2026.1.14)
-    Update to 2026.1.14 or later.
+    Update to 2026.1.14.
 
 docs  mcp-remote  (version not known)
     ~/work/shop/.mcp.json
@@ -333,6 +333,10 @@ or blocked.
   run to ask for it.
 - An MCP server without a fixed version is fetched anew at each start, so it is
   listed as not known. Fix its version to have it checked.
+- A server started through a runner such as `tsx` or `npm exec` is listed
+  without a package, because the runner's own version says nothing about it.
+- "Update to" is the lowest version that none of the listed problems affects,
+  apart from those with no fixed version.
 - Packages from npm and PyPI are looked up. Container images, the packages a
   package depends on, editors and desktop apps are not.
 - "No known vulnerabilities" means that OSV lists none for that version.

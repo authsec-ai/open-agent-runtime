@@ -87,10 +87,10 @@ func (c *Client) Check(ctx context.Context, comps []Component) (failed int) {
 			defer func() { <-sem }()
 			v, err := c.query(ctx, k)
 			if err != nil {
-				k.Error = printable(err.Error(), 200)
+				k.Error = Printable(err.Error(), 200)
 				return
 			}
-			k.Checked, k.Vulnerabilities = true, v
+			k.Checked, k.Vulnerabilities, k.UpdateTo = true, summarise(v, k), updateTo(v, k)
 		}(&comps[i])
 	}
 	wg.Wait()
@@ -117,15 +117,18 @@ type osvVuln struct {
 		Severity any `json:"severity"`
 	} `json:"database_specific"`
 	Affected []struct {
-		Package osvPackage `json:"package"`
-		Ranges  []struct {
-			Type   string              `json:"type"`
-			Events []map[string]string `json:"events"`
-		} `json:"ranges"`
+		Package  osvPackage `json:"package"`
+		Versions []string   `json:"versions"`
+		Ranges   []osvRange `json:"ranges"`
 	} `json:"affected"`
 }
 
-func (c *Client) query(ctx context.Context, k *Component) ([]Vulnerability, error) {
+type osvRange struct {
+	Type   string              `json:"type"`
+	Events []map[string]string `json:"events"`
+}
+
+func (c *Client) query(ctx context.Context, k *Component) ([]osvVuln, error) {
 	var all []osvVuln
 	for page, token := 0, ""; ; page++ {
 		if page == maxPages {
@@ -165,7 +168,7 @@ func (c *Client) query(ctx context.Context, k *Component) ([]Vulnerability, erro
 		}
 		all = append(all, out.Vulns...)
 		if token = out.Next; token == "" {
-			return summarise(all, k), nil
+			return all, nil
 		}
 	}
 }
@@ -189,8 +192,8 @@ func summarise(all []osvVuln, k *Component) []Vulnerability {
 		if text == "" {
 			text, _, _ = strings.Cut(strings.TrimSpace(v.Details), "\n")
 		}
-		n := Vulnerability{ID: printable(id, 60), Advisory: printable(v.ID, 60), Severity: severityOf(v.Specific.Severity),
-			Summary: printable(text, 300), FixedIn: fixedIn(v, k)}
+		n := Vulnerability{ID: Printable(id, 60), Advisory: Printable(v.ID, 60), Severity: severityOf(v.Specific.Severity),
+			Summary: Printable(text, 300), FixedIn: fixedIn(v, k)}
 		i, ok := at[id]
 		if !ok {
 			at[id] = len(out)
@@ -227,15 +230,85 @@ func severityOf(v any) string {
 	return Unknown
 }
 
+// of says whether p is k's package.
+func (p osvPackage) of(k *Component) bool {
+	if k.Ecosystem == PyPI {
+		p.Name = pypiName(p.Name)
+	}
+	return p.Ecosystem == k.Ecosystem && p.Name == k.Package
+}
+
+// updateTo is the lowest version that none of all still affects, leaving out
+// those without a fix. A fix made on two release lines leaves a gap between
+// them, so the highest "fixed in" is not always enough. "" when there is none.
+func updateTo(all []osvVuln, k *Component) string {
+	at := *k
+	for changed := true; changed; {
+		changed = false
+		for _, v := range all {
+			if v.Withdrawn != "" || v.ID == "" || fixedIn(v, k) == "" || at.Version != k.Version && !v.affects(&at) {
+				continue
+			}
+			next := fixedIn(v, &at)
+			if next == "" {
+				return ""
+			}
+			at.Version, changed = next, true
+		}
+	}
+	if at.Version == k.Version {
+		return ""
+	}
+	return at.Version
+}
+
+// affects says whether v lists k's version as affected.
+func (v osvVuln) affects(k *Component) bool {
+	for _, a := range v.Affected {
+		if !a.Package.of(k) {
+			continue
+		}
+		for _, x := range a.Versions {
+			if x == k.Version {
+				return true
+			}
+		}
+		for _, r := range a.Ranges {
+			if r.Type != "GIT" && r.covers(k.Version) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r osvRange) covers(v string) bool {
+	type event struct{ kind, at string }
+	var events []event
+	for _, e := range r.Events {
+		for kind, at := range e {
+			events = append(events, event{kind, at})
+		}
+	}
+	sort.SliceStable(events, func(i, j int) bool { return Compare(events[i].at, events[j].at) < 0 })
+	in := false
+	for _, e := range events {
+		c := Compare(v, e.at)
+		switch {
+		case e.kind == "introduced" && (e.at == "0" || c >= 0):
+			in = true
+		case e.kind == "fixed" && c >= 0, e.kind == "last_affected" && c > 0:
+			in = false
+		}
+	}
+	return in
+}
+
 // fixedIn is the lowest fixed version after k's, of k's package.
 func fixedIn(v osvVuln, k *Component) string {
 	best := ""
 	for _, a := range v.Affected {
-		name := a.Package.Name
-		if k.Ecosystem == PyPI {
-			name = pypiName(name)
-		}
-		if a.Package.Ecosystem != k.Ecosystem || name != k.Package {
+		if !a.Package.of(k) {
 			continue
 		}
 		for _, r := range a.Ranges {
@@ -308,9 +381,9 @@ func numbers(v string) (out []int, rest string) {
 	return out, ""
 }
 
-// printable is s on one line without control characters: it comes from the
-// network and is written to a terminal.
-func printable(s string, max int) string {
+// Printable is s on one line without control characters, for text from the
+// network or from settings that is written to a terminal.
+func Printable(s string, max int) string {
 	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return ' '
