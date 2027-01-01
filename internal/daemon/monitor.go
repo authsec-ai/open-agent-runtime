@@ -19,6 +19,7 @@ import (
 	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
 	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/tlstap"
 )
 
 // Deps are the monitor's view of the machine, injected for tests.
@@ -45,6 +46,8 @@ type Deps struct {
 	BaselineLearning time.Duration
 	// OnThreat is told of every detection record (auto-quarantine).
 	OnThreat func(events.Record)
+	// LinkToolCalls links actions to the tool calls HandleTLS is told of.
+	LinkToolCalls bool
 }
 
 // Enforcer is what the monitor needs from the enforcement engine
@@ -103,6 +106,9 @@ type Monitor struct {
 	baseline *detect.Baseline
 	project  map[int]string    // agent top pid -> its project folder ("": none yet)
 	homes    map[string]string // user -> home directory
+
+	linker *tlstap.Linker // nil unless tool calls are linked
+	at     time.Time      // of the kernel event being handled
 }
 
 // NewMonitor returns a monitor writing records to out. llm maps LLM API
@@ -136,6 +142,9 @@ func NewMonitor(deps Deps, out func(events.Record), llm map[string]string) *Moni
 	m := &Monitor{deps: deps, out: out, llm: llm, llmSeed: seed, llmExp: map[string]time.Time{}, dns: map[string]dnsEntry{},
 		agents: map[int]*events.Agent{}, found: map[int]bool{}, kernel: map[int]bool{}, member: map[int]int{},
 		checked: map[int]time.Time{}, seen: map[string]time.Time{}}
+	if deps.LinkToolCalls {
+		m.linker = tlstap.NewLinker()
+	}
 	if deps.Detect {
 		m.fanout = detect.NewFanOut(detect.DefaultFanOutWindow, detect.DefaultFanOutThreshold)
 		m.shape, m.project, m.homes = detect.NewShape(), map[int]string{}, map[string]string{}
@@ -341,12 +350,17 @@ func (m *Monitor) forgetAddresses(now time.Time) {
 
 // Handle processes one kernel event.
 func (m *Monitor) Handle(ev sensor.Event) {
+	m.at = ev.Time
+	defer func() { m.at = time.Time{} }()
 	switch ev.Type {
 	case sensor.Exec:
 		m.exec(ev)
 	case sensor.Fork:
 		if root, ok := m.member[ev.PPID]; ok {
 			m.member[ev.PID] = root
+			if m.linker != nil {
+				m.linker.Started(ev.PID, ev.Time)
+			}
 		}
 	case sensor.Exit:
 		root, ok := m.member[ev.PID]
@@ -357,6 +371,9 @@ func (m *Monitor) Handle(ev sensor.Event) {
 			m.behaviourExit(root, ev.PID)
 		}
 		delete(m.member, ev.PID)
+		if m.linker != nil {
+			m.linker.Exited(ev.PID)
+		}
 		if ok && root == ev.PID {
 			if a := m.agents[root]; a != nil {
 				m.stop(root, a)
@@ -522,6 +539,9 @@ func (m *Monitor) stop(pid int, a *events.Agent) {
 		m.deps.Untrack(pid)
 	}
 	delete(m.kernel, pid)
+	if m.linker != nil {
+		m.linker.Forget(pid)
+	}
 	if m.baseline != nil {
 		m.baseline.Stop(pid)
 		delete(m.project, pid)
@@ -538,8 +558,9 @@ func (m *Monitor) process(root int, p *proc.Process) {
 		return
 	}
 	args := recognise.ScrubArgs(p.Args)
+	link, _ := m.link(root, p.PID)
 	m.out(events.Record{Time: m.deps.Now(), Type: events.Process, Agent: a, PID: p.PID, Comm: p.Comm,
-		Exe: p.Exe, Args: args})
+		Exe: p.Exe, Args: args, ToolLink: link})
 	if m.deps.Detect {
 		m.detectProcess(a, p)
 		m.behaviourStart(a, p.PID)
@@ -639,11 +660,17 @@ func (m *Monitor) network(root, pid int, ip net.IP, port int) {
 	if m.deps.Detect {
 		m.detectConnection(a, d.IP, d.Port)
 	}
-	key := fmt.Sprintf("n|%d|%s|%d", root, d.IP, d.Port)
+	// The model's own connections are not what a tool did.
+	var link *events.ToolLink
+	linked := ""
+	if !d.LLM {
+		link, linked = m.link(root, pid)
+	}
+	key := fmt.Sprintf("n|%d|%s|%d", root, d.IP, d.Port) + linked
 	if !m.once(key, netWindow) {
 		return
 	}
-	m.out(events.Record{Time: m.deps.Now(), Type: events.Network, Agent: a, PID: pid, Dst: &d})
+	m.out(events.Record{Time: m.deps.Now(), Type: events.Network, Agent: a, PID: pid, Dst: &d, ToolLink: link})
 }
 
 func (m *Monitor) file(root int, ev sensor.Event) {
@@ -669,11 +696,12 @@ func (m *Monitor) file(root int, ev sensor.Event) {
 	}
 	m.decideFile(root, ev.PID, path, access)
 	m.behaviourFile(a, path)
-	if !m.once("f|"+strconv.Itoa(root)+"|"+access+"|"+path, fileWindow) {
+	link, linked := m.link(root, ev.PID)
+	if !m.once("f|"+strconv.Itoa(root)+"|"+access+"|"+path+linked, fileWindow) {
 		return
 	}
 	m.out(events.Record{Time: m.deps.Now(), Type: events.File, Agent: a, PID: ev.PID, Comm: ev.Comm,
-		Path: path, Access: access, Sensitive: Sensitive(path)})
+		Path: path, Access: access, Sensitive: Sensitive(path), ToolLink: link})
 }
 
 // unknown examines a process that is not followed but talks to an LLM API.

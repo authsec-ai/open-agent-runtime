@@ -27,6 +27,9 @@ const (
 	Detection    = "detection"
 	Decision     = "decision"  // an enforcement decision (allow, deny, quarantine)
 	ToolCall     = "tool_call" // a tool call its agent's hook let through
+	// ToolRequest: a model's reply asked an agent for a tool call, read from
+	// its TLS library (daemon --link-tool-calls).
+	ToolRequest = "tool_request"
 )
 
 // Agent identifies the agent a record is about. PID is the agent's top
@@ -46,6 +49,15 @@ type Dst struct {
 	Host    string `json:"host,omitempty"`
 	Service string `json:"service,omitempty"`
 	LLM     bool   `json:"llm,omitempty"`
+}
+
+// ToolLink says an action happened while a tool call was open in the same
+// agent's process tree. It is a correlation by time and process, not proof.
+type ToolLink struct {
+	Confidence string   `json:"confidence"` // likely | weak | ambiguous
+	Tool       string   `json:"tool,omitempty"`
+	CallID     string   `json:"call_id,omitempty"`
+	Candidates []string `json:"candidates,omitempty"` // ambiguous: "tool id" of the open calls
 }
 
 // Record is one line of the log.
@@ -73,6 +85,9 @@ type Record struct {
 	Source    string    `json:"source,omitempty"`   // decisions: daemon, claude-hook, agent-hook, run, console
 	Tool      string    `json:"tool,omitempty"`     // tool calls: the agent's name for the tool
 	Session   string    `json:"session,omitempty"`  // tool calls: the agent's session id
+	CallID    string    `json:"call_id,omitempty"`  // tool requests: the model's id of the call
+	Provider  string    `json:"provider,omitempty"` // tool requests: the reply's format
+	ToolLink  *ToolLink `json:"tool_link,omitempty"`
 	Note      string    `json:"note,omitempty"`
 }
 

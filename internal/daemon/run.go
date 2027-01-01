@@ -25,6 +25,7 @@ import (
 	"github.com/authsec-ai/open-agent-runtime/internal/proc"
 	"github.com/authsec-ai/open-agent-runtime/internal/recognise"
 	"github.com/authsec-ai/open-agent-runtime/internal/sensor"
+	"github.com/authsec-ai/open-agent-runtime/internal/tlstap"
 )
 
 // Options configures the daemon.
@@ -52,6 +53,9 @@ type Options struct {
 	// deviations are reported (0: detect.DefaultLearning). The baseline is
 	// kept beside StatePath.
 	BaselineLearning time.Duration
+	// LinkToolCalls reads the tool calls of agents from their TLS library and
+	// links them to what they do next (needs the eBPF sensor).
+	LinkToolCalls bool
 	// SIEM receives every record of the types it forwards (siem.Open).
 	SIEM []Sink
 	// Tee receives every record (SIEM forwarding, control plane).
@@ -295,12 +299,25 @@ func Run(ctx context.Context, opt Options) error {
 	if havePolicies {
 		deps.Enforcer = eng
 	}
+	// The tool call tap. A failure leaves everything else running.
+	var tap tlstap.Source
+	var tapEvents <-chan tlstap.Event
+	tapNote := ""
+	if opt.LinkToolCalls {
+		if tap, err = tlstap.Start(s); err != nil {
+			tapNote = "; tool calls not read (" + err.Error() + ")"
+			fmt.Fprintln(opt.Status, "tool calls are not read:", err)
+		} else {
+			defer tap.Close()
+			tapEvents, tapNote, deps.LinkToolCalls = tap.Events(), "; tool calls read from agents' OpenSSL", true
+		}
+	}
 	if s != nil {
 		deps.Track = func(pid int) { _ = s.Track(pid) }
 		deps.Untrack = s.Untrack
 	}
 	m = NewMonitor(deps, write, llm)
-	write(events.Record{Type: events.Sensor, Note: "started (" + mode + "); enforcement " + enforcing + "; programs " + programs + "; files " + files})
+	write(events.Record{Type: events.Sensor, Note: "started (" + mode + "); enforcement " + enforcing + "; programs " + programs + "; files " + files + tapNote})
 	fmt.Fprintf(opt.Status, "open-agent-runtime daemon: %s mode, writing %s\nenforcement: %s\n", mode, opt.LogPath, enforcing)
 
 	// Control socket.
@@ -427,7 +444,18 @@ func Run(ctx context.Context, opt Options) error {
 			if !ok {
 				return errors.New("sensor stopped")
 			}
+			// What the tap saw before this event is taken first.
+			for drained := false; !drained; {
+				select {
+				case t := <-tapEvents:
+					m.HandleTLS(t)
+				default:
+					drained = true
+				}
+			}
 			m.Handle(ev)
+		case t := <-tapEvents:
+			m.HandleTLS(t)
 		case a, ok := <-dns:
 			// Only answers from the configured resolvers name addresses:
 			// anyone can send a packet from port 53.
@@ -468,6 +496,9 @@ func Run(ctx context.Context, opt Options) error {
 		case lc := <-linkCmds:
 			lc.Reply <- linkCommand(lc, eng, m, released, reloadAll)
 		case <-flush.C:
+			if tap != nil {
+				tap.Targets(m.TracedPIDs())
+			}
 			if err := eng.Flush(); err != nil {
 				fmt.Fprintln(opt.Status, "enforcement:", err)
 			}

@@ -290,6 +290,13 @@ func writeLogs(w io.Writer, recs []events.Record, format, host string) error {
 			case len(r.Args) > 0:
 				what = strings.Join(r.Args, " ")
 			}
+			if l := r.ToolLink; l != nil {
+				tool := l.Tool + " " + l.CallID
+				if l.Tool == "" {
+					tool = strings.Join(l.Candidates, ", ")
+				}
+				what += " <- tool call " + tool + " (" + l.Confidence + ")"
+			}
 			act := r.Action
 			if r.Enforced {
 				act += " (blocked)"
