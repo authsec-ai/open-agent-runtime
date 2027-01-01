@@ -36,9 +36,49 @@ const (
 	maxCalls = 32
 )
 
-// The structs below name only the fields that are kept. encoding/json skips
-// every other field, so arguments and text are never decoded into memory of
-// their own.
+// The structs below name only the fields that are kept; encoding/json skips
+// every other field.
+
+// maxItems bounds each list of a reply. A list of empty items is a few bytes
+// an item to send and a hundred to keep.
+const maxItems = 128
+
+// list is the first maxItems items of a JSON list. Anything but a list, such
+// as content that is plain text, is an empty one.
+type list[T any] []T
+
+// UnmarshalJSON is given valid JSON, without space around it.
+func (l *list[T]) UnmarshalJSON(b []byte) error {
+	*l = nil
+	if len(b) < 2 || b[0] != '[' {
+		return nil
+	}
+	depth, start, quoted := 0, 1, false
+	for i := 1; i < len(b); i++ {
+		c := b[i]
+		switch {
+		case quoted && c == '\\':
+			i++
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '[' || c == '{':
+			depth++
+		case depth > 0 && (c == ']' || c == '}'):
+			depth--
+		case depth == 0 && (c == ',' || c == ']'):
+			var v T
+			// An item of another shape is left empty.
+			_ = json.Unmarshal(b[start:i], &v)
+			if *l = append(*l, v); len(*l) == maxItems {
+				return nil
+			}
+			start = i + 1
+		}
+	}
+	return nil
+}
+
 type chatCall struct {
 	Index    int    `json:"index"`
 	ID       string `json:"id"`
@@ -57,24 +97,26 @@ type block struct {
 	Name   string `json:"name"`
 }
 
+type choice struct {
+	Index   int `json:"index"`
+	Message struct {
+		ToolCalls list[chatCall] `json:"tool_calls"`
+	} `json:"message"`
+	Delta struct {
+		ToolCalls list[chatCall] `json:"tool_calls"`
+	} `json:"delta"`
+}
+
 type reply struct {
 	Type string `json:"type"`
 	// Anthropic: a whole message, or a streamed block's start.
-	Content      json.RawMessage `json:"content"`
-	ContentBlock block           `json:"content_block"`
+	Content      list[block] `json:"content"`
+	ContentBlock block       `json:"content_block"`
 	// OpenAI Chat Completions: whole or streamed.
-	Choices []struct {
-		Index   int `json:"index"`
-		Message struct {
-			ToolCalls []chatCall `json:"tool_calls"`
-		} `json:"message"`
-		Delta struct {
-			ToolCalls []chatCall `json:"tool_calls"`
-		} `json:"delta"`
-	} `json:"choices"`
+	Choices list[choice] `json:"choices"`
 	// OpenAI Responses: whole or streamed.
-	Output []block `json:"output"`
-	Item   block   `json:"item"`
+	Output list[block] `json:"output"`
+	Item   block       `json:"item"`
 }
 
 // parser collects the calls of one reply.
@@ -99,12 +141,9 @@ func (p *parser) document(data []byte, emit func(Call)) {
 	}
 	switch r.Type {
 	case "message":
-		var blocks []block
-		if json.Unmarshal(r.Content, &blocks) == nil {
-			for _, b := range blocks {
-				if b.Type == "tool_use" {
-					p.emit(Anthropic, b.Name, b.ID, emit)
-				}
+		for _, b := range r.Content {
+			if b.Type == "tool_use" {
+				p.emit(Anthropic, b.Name, b.ID, emit)
 			}
 		}
 	case "content_block_start":
@@ -147,7 +186,7 @@ func (p *parser) item(b block, emit func(Call)) {
 }
 
 func (p *parser) delta(key [2]int, tc chatCall, emit func(Call)) {
-	if p.done[key] {
+	if p.done[key] || p.n >= maxCalls { // p.done has one entry a call
 		return
 	}
 	c := p.partial[key]

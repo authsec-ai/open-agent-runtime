@@ -27,7 +27,9 @@ To get those few fields, the daemon does see more for a moment:
   the start of a header (only the path is looked at);
 - the reply to it, up to 16 KiB a read.
 
-Both are cleared once parsed. The kernel's ring buffer keeps the bytes until
+Both stay in the daemon's memory while the reply is parsed. The buffers are
+cleared afterwards, but copies Go made while they grew or were decoded are only
+freed, so they can stay in memory until it is used again. The kernel's ring buffer keeps the bytes until
 they are overwritten, and only root can map it. A `POST` to something other
 than a model API has its reply copied until the daemon has seen the path.
 
@@ -96,8 +98,9 @@ SDKs).
 
 Also not read: replies compressed with brotli or zstd, AWS Bedrock's event
 stream, Gemini's own API format, OpenAI's legacy `function_call`, stream
-events over 64 KiB, whole replies over 512 KiB, and the first request of a
-process that sends it before it has been probed.
+events over 64 KiB, whole replies over 512 KiB, gzip or deflate replies over
+256 KiB or over 1 MiB once unpacked, and the first request of a process that
+sends it before it has been probed.
 
 An HTTP/2 connection, or a reply that cannot be read, is noted once an hour per
 agent as a `sensor` record. A program that is not probed leaves no note: no

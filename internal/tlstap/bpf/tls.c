@@ -159,7 +159,11 @@ int tls_write(void *ctx)
 	} else if (m[0] == 'P' && m[1] == 'R' && m[2] == 'I' && m[3] == ' ' && m[4] == '*') {
 		send(TLS_WRITE, &k, buf, num < 24 ? num : 24, HEAD_LEN, 0);
 	} else if ((m[0] == 'G' && m[1] == 'E' && m[2] == 'T' && m[3] == ' ') ||
-		   (m[0] == 'H' && m[1] == 'E' && m[2] == 'A' && m[3] == 'D' && m[4] == ' ')) {
+		   (m[0] == 'H' && m[1] == 'E' && m[2] == 'A' && m[3] == 'D' && m[4] == ' ') ||
+		   (m[0] == 'P' && m[1] == 'U' && m[2] == 'T' && m[3] == ' ') ||
+		   (m[0] == 'P' && m[1] == 'A' && m[2] == 'T' && m[3] == 'C' && m[4] == 'H') ||
+		   (m[0] == 'D' && m[1] == 'E' && m[2] == 'L' && m[3] == 'E' && m[4] == 'T') ||
+		   (m[0] == 'O' && m[1] == 'P' && m[2] == 'T' && m[3] == 'I' && m[4] == 'O')) {
 		// Another request: its reply is not wanted.
 		bpf_map_delete_elem(&conns, &k);
 	}

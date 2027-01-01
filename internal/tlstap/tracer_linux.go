@@ -4,20 +4,21 @@ package tlstap
 
 import (
 	"bytes"
-	"debug/elf"
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
-	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"golang.org/x/sys/unix"
 
@@ -49,9 +50,9 @@ func (o *objects) close() {
 // Bounds, and how often a process is looked at again: libssl is often loaded
 // well after the program starts.
 const (
-	maxProbed  = 128     // processes
-	maxFiles   = 512     // files whose symbols are remembered
-	maxELF     = 1 << 28 // larger files are not read
+	maxProbed  = 128 // processes
+	maxFiles   = 512 // files whose symbols are remembered
+	closeWait  = 5 * time.Second
 	soon       = 250 * time.Millisecond
 	soonFor    = 5 * time.Second
 	later      = 5 * time.Second
@@ -61,13 +62,15 @@ const (
 type target struct {
 	first, next time.Time
 	files       map[string]bool // dev:inode already probed
-	links       []link.Link
+	links       []io.Closer
 }
 
+// fileID is one version of a file. Its owner can set the modification time
+// back, but not the change time.
 type fileID struct {
-	dev, ino uint64
-	size     int64
-	mtime    int64
+	dev, ino     uint64
+	size         int64
+	mtime, ctime unix.Timespec
 }
 
 type tracer struct {
@@ -85,6 +88,9 @@ type tracer struct {
 	// Owned by the manage goroutine.
 	procs map[int]*target
 	cache map[fileID]map[string]uint64
+
+	uprobe   uint32 // the kernel's event source for uprobes
+	retprobe uint64 // the configuration bit of a return probe
 }
 
 // Start loads the programs. It needs the eBPF sensor: processes outside its
@@ -109,7 +115,11 @@ func Start(s sensor.Sensor) (Source, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load TLS programs: %w", err)
 	}
-	t := &tracer{events: make(chan Event, eventQueue), targets: make(chan []int, 1), done: make(chan struct{}),
+	source, bit, err := uprobeSource()
+	if err != nil {
+		return nil, err
+	}
+	t := &tracer{uprobe: source, retprobe: 1 << bit, events: make(chan Event, eventQueue), targets: make(chan []int, 1), done: make(chan struct{}),
 		procs: map[int]*target{}, cache: map[fileID]map[string]uint64{}}
 	if err := spec.LoadAndAssign(&t.objs, &ebpf.CollectionOptions{MapReplacements: map[string]*ebpf.Map{"tracked": m.TrackedMap()}}); err != nil {
 		return nil, fmt.Errorf("load TLS programs: %w", err)
@@ -151,8 +161,15 @@ func (t *tracer) Close() {
 	t.once.Do(func() {
 		close(t.done)
 		t.rd.Close()
-		t.wg.Wait()
-		t.objs.close()
+		// An agent's file on a file system that never answers must not keep
+		// the service from stopping; the kernel removes the probes with it.
+		stopped := make(chan struct{})
+		go func() { t.wg.Wait(); close(stopped) }()
+		select {
+		case <-stopped:
+			t.objs.close()
+		case <-time.After(closeWait):
+		}
 	})
 }
 
@@ -213,7 +230,7 @@ func (t *tracer) manage() {
 				}
 			}
 			for _, pid := range pids {
-				if t.procs[pid] == nil && len(t.procs) < maxProbed {
+				if t.procs[pid] == nil && len(t.procs) < maxProbed && isProcess(pid) {
 					t.procs[pid] = &target{first: now, next: now, files: map[string]bool{}}
 				}
 			}
@@ -259,65 +276,54 @@ func (t *tracer) attach(pid int, p *target) {
 		paths = append(paths, dir+"/map_files/"+l.rng)
 	}
 	for _, path := range paths {
-		st, err := os.Stat(path)
-		if err != nil {
-			continue
+		t.attachFile(pid, p, path)
+	}
+}
+
+// attachFile opens the file once: a process may become another program at any
+// moment, and what was looked at must be what is probed and remembered.
+func (t *tracer) attachFile(pid int, p *target, path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	var st unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return
+	}
+	id := fileID{uint64(st.Dev), st.Ino, st.Size, st.Mtim, st.Ctim}
+	key := fmt.Sprintf("%d:%d", id.dev, id.ino)
+	if p.files[key] {
+		return
+	}
+	p.files[key] = true
+	off, ok := t.cache[id]
+	if !ok {
+		if len(t.cache) >= maxFiles {
+			clear(t.cache)
 		}
-		sys, ok := st.Sys().(*syscall.Stat_t)
-		if !ok {
-			continue
-		}
-		id := fileID{uint64(sys.Dev), sys.Ino, st.Size(), st.ModTime().UnixNano()}
-		key := fmt.Sprintf("%d:%d", id.dev, id.ino)
-		if p.files[key] {
-			continue
-		}
-		off := t.symbols(path, id)
-		if off == nil {
-			p.files[key] = true
-			continue
-		}
-		p.files[key] = true
-		links, err := t.probe(pid, path, off)
-		if err != nil {
-			continue
-		}
+		off = offsets(f)
+		t.cache[id] = off
+	}
+	if off == nil {
+		return
+	}
+	if links, err := t.probe(pid, f, off); err == nil {
 		p.links = append(p.links, links...)
 	}
 }
 
-func (t *tracer) symbols(path string, id fileID) (out map[string]uint64) {
-	if v, ok := t.cache[id]; ok {
-		return v
-	}
-	if len(t.cache) >= maxFiles {
-		clear(t.cache)
-	}
-	// The file is the agent's: a broken one must not stop the daemon.
-	defer func() {
-		if recover() != nil {
-			out = nil
-		}
-		t.cache[id] = out
-	}()
-	if id.size > maxELF {
-		return nil
-	}
-	f, err := elf.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	return offsets(f)
+// isProcess: pid is a running process, not one of a process's threads, which
+// the sensor reports too. Probes cover all of a process's threads.
+func isProcess(pid int) bool {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	return err == nil && threadGroup(b) == pid
 }
 
 // probe attaches to one file for one process: all of it or nothing.
-func (t *tracer) probe(pid int, path string, off map[string]uint64) ([]link.Link, error) {
-	ex, err := link.OpenExecutable(path)
-	if err != nil {
-		return nil, err
-	}
-	var out []link.Link
+func (t *tracer) probe(pid int, f *os.File, off map[string]uint64) ([]io.Closer, error) {
+	var out []io.Closer
 	for _, p := range []struct {
 		symbol string
 		prog   *ebpf.Program
@@ -335,11 +341,7 @@ func (t *tracer) probe(pid int, path string, off map[string]uint64) ([]link.Link
 		if off[p.symbol] == 0 {
 			continue
 		}
-		attach := ex.Uprobe
-		if p.ret {
-			attach = ex.Uretprobe
-		}
-		l, err := attach(p.symbol, p.prog, &link.UprobeOptions{Address: off[p.symbol], PID: pid})
+		l, err := t.attachProbe(pid, f, off[p.symbol], p.prog, p.ret)
 		if err != nil {
 			for _, l := range out {
 				l.Close()
@@ -349,4 +351,57 @@ func (t *tracer) probe(pid int, path string, off map[string]uint64) ([]link.Link
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+// perfProbe is a probe; closing it removes the probe.
+type perfProbe int
+
+func (p perfProbe) Close() error { return unix.Close(int(p)) }
+
+// attachProbe does what link.Executable does in cilium/ebpf, but on an open
+// file, and without that package reading the agent's file with debug/elf.
+func (t *tracer) attachProbe(pid int, f *os.File, off uint64, prog *ebpf.Program, ret bool) (io.Closer, error) {
+	path, err := unix.BytePtrFromString(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	attr := unix.PerfEventAttr{Type: t.uprobe, Ext1: uint64(uintptr(unsafe.Pointer(path))), Ext2: off}
+	attr.Size = uint32(unsafe.Sizeof(attr))
+	if ret {
+		attr.Config = t.retprobe
+	}
+	fd, err := unix.PerfEventOpen(&attr, pid, -1, -1, unix.PERF_FLAG_FD_CLOEXEC)
+	runtime.KeepAlive(path)
+	if err != nil {
+		return nil, err
+	}
+	if err = unix.IoctlSetInt(fd, unix.PERF_EVENT_IOC_SET_BPF, prog.FD()); err == nil {
+		err = unix.IoctlSetInt(fd, unix.PERF_EVENT_IOC_ENABLE, 0)
+	}
+	if err != nil {
+		unix.Close(fd)
+		return nil, err
+	}
+	return perfProbe(fd), nil
+}
+
+// uprobeSource reads how this kernel names uprobes to perf_event_open.
+func uprobeSource() (source uint32, retprobe uint, err error) {
+	const dir = "/sys/bus/event_source/devices/uprobe"
+	b, err := os.ReadFile(filepath.Join(dir, "type"))
+	if err != nil {
+		return 0, 0, fmt.Errorf("this kernel has no uprobes: %w", err)
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32)
+	if err != nil {
+		return 0, 0, fmt.Errorf("uprobe type: %w", err)
+	}
+	if b, err = os.ReadFile(filepath.Join(dir, "format/retprobe")); err != nil {
+		return 0, 0, fmt.Errorf("this kernel has no return probes: %w", err)
+	}
+	bit, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(string(b)), "config:"), 10, 6)
+	if err != nil {
+		return 0, 0, fmt.Errorf("return probe bit: %w", err)
+	}
+	return uint32(n), uint(bit), nil
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -262,4 +263,39 @@ func TestBounds(t *testing.T) {
 	if n != 0 {
 		t.Error("read past a gap")
 	}
+}
+
+// Lists of empty items are small to send and large to keep.
+func TestHostileReplyUsesLittleMemory(t *testing.T) {
+	const size = maxInflated - 100
+	for _, c := range []struct{ open, item, end string }{
+		{`{"output":[`, `{},`, `{}]}`},
+		{`{"choices":[`, `{},`, `{}]}`},
+		{`{"choices":[{"message":{"tool_calls":[`, `{},`, `{}]}}]}`},
+		{`{"type":"message","content":[`, `{},`, `{}]}`},
+		{`{"output":[`, `[],`, `{}]}`},
+	} {
+		doc := []byte(c.open + strings.Repeat(c.item, size/len(c.item)) + c.end)
+		if n := allocated(func() { (&parser{}).document(doc, func(Call) {}) }); n > 4<<20 {
+			t.Errorf("%s: %d bytes allocated", c.open, n)
+		}
+	}
+	// An endless stream of new calls.
+	p := &parser{}
+	for i := 0; i < 1000; i++ {
+		p.document([]byte(`{"choices":[{"index":`+strconv.Itoa(i)+`,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"x"}}]}}]}`), func(Call) {})
+	}
+	if len(p.done)+len(p.partial) > 2*maxCalls {
+		t.Errorf("%d calls remembered", len(p.done)+len(p.partial))
+	}
+}
+
+func TestListItems(t *testing.T) {
+	var got []string
+	doc := `{"type":"message","content":[ 7 , {"type":"text","text":"a ] , \" } \\"} ,{"type":"tool_use","name":"one","id":"i1","input":{"x":[1,{"y":"]"}]}}, {"type":"tool_use","name":"two","id":"i2"} ]}`
+	(&parser{}).document([]byte(doc), func(c Call) { got = append(got, c.Tool+" "+c.ID) })
+	if strings.Join(got, ",") != "one i1,two i2" {
+		t.Errorf("%q", got)
+	}
+	(&parser{}).document([]byte(`{"type":"message","content":"[text]"}`), func(Call) { t.Error("a call in plain text") })
 }

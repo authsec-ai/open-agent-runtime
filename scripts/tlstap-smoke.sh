@@ -5,7 +5,8 @@
 # HTTPS to a local stand-in for a model API and runs what it asks for.
 set -uo pipefail
 bin=$(realpath "$1")
-w=$(mktemp -d /var/tmp/tlstap.XXXX); S=0; D=0; A=0
+bpftool prog >/dev/null || { echo "this test needs bpftool"; exit 1; }
+w=$(mktemp -d /var/tmp/tlstap.XXXX); S=; D=; A=
 trap 'kill -9 $S $D $A 2>/dev/null; sleep 0.3; rm -rf "$w"' EXIT
 mkdir -p "$w/bin" "$w/policies"; cp "$(readlink -f /usr/bin/python3)" "$w/bin/codex"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$w/key" -out "$w/cert" -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>/dev/null
@@ -87,10 +88,13 @@ for n in stream gzip openai; do ok "what ran after $n is linked to it (likely)" 
 ok "two open calls are ambiguous" "line two | grep -q ambiguous"
 for n in before none; do ok "nothing linked: $n" "[ -n \"\$(line $n)\" ] && ! line $n | grep -q 'likely\|weak\|ambiguous'"; done
 ok "another program is not read" "grep -q first $w/plain && ! grep -q 'plain-' $w/part1 && ! grep tool_request $w/part1 | grep -vq '\"pid\":$A,'"
-kill -TERM $D; wait $D 2>/dev/null; D=0
+# A program is freed only when no probe holds it any more.
+programs() { bpftool prog | grep -c tls_; }
+probes=$(bpftool perf list | grep "^pid $D " | grep -c 'uprobe\|uretprobe')
+kill -TERM $D; wait $D 2>/dev/null; D=
 ok "the agent goes on when the service stops" "wait $A && grep -q survived $w/out"
 ok "no prompt, reply, argument or key in the log" "! grep -q 'SECRET' $L $w/err"
-ok "no probe is left" "! bpftool prog 2>/dev/null | grep -q tls_"
+ok "no probe is left" "[ $probes -gt 0 ] && [ \$(programs) = 0 ]"
 ok "no crash" "! grep -qi 'panic\|fatal' $w/err"
 cat "$w/out"
 [ $fails = 0 ] && { echo PASS; exit; }

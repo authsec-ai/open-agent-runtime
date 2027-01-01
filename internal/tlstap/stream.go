@@ -38,7 +38,7 @@ const (
 	maxLine       = 64 << 10  // one stream event; longer ones carry no call
 	maxBody       = 512 << 10 // a reply read whole (not streamed)
 	maxCompressed = 256 << 10
-	maxInflated   = 4 << 20
+	maxInflated   = 1 << 20
 	maxHeld       = 8 << 20 // all connections together
 )
 
