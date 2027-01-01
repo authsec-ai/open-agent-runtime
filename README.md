@@ -21,6 +21,7 @@ Free and open source under the [Apache License 2.0](LICENSE).
 - [Install, upgrade, uninstall](#install)
 - [Find agents](#find-agents)
 - [Scan settings for risks](#scan-settings-for-risks)
+- [Known vulnerabilities](#known-vulnerabilities)
 - [Record what agents do](#record-what-agents-do)
 - [Policies](#policies)
 - [Enforcement](#enforcement)
@@ -299,6 +300,43 @@ settings of Claude Code, Codex, VS Code and Copilot, Cursor, Gemini CLI, Claude
 Desktop and Windsurf. It sends nothing and makes no network requests. Secret
 values are never printed; credentials are reported by name. Files over 1 MiB
 are skipped.
+
+## Known vulnerabilities
+
+```sh
+open-agent-runtime vulnerabilities                    # the versions found; nothing is sent
+open-agent-runtime vulnerabilities --online           # look them up in OSV
+open-agent-runtime vulnerabilities --online --fail-on high --json
+```
+
+```text
+git  mcp-server-git 2025.12.18
+    ~/work/shop/.mcp.json
+    MEDIUM    CVE-2026-27735  mcp-server-git : Path traversal in git_add allows ...  (fixed in 2026.1.14)
+    Update to 2026.1.14 or later.
+
+docs  mcp-remote  (version not known)
+    ~/work/shop/.mcp.json
+
+1 known vulnerabilities in 1 of the 1 checked; 1 could not be checked because the version is not known.
+```
+
+It covers the agents that are running or on the `PATH`, and the MCP servers that
+are running or in the settings a scan reads. It only reports: nothing is changed
+or blocked.
+
+- `--online` sends the package names and versions it lists to
+  [OSV](https://osv.dev), a public database, and nothing else. `--api` uses your
+  own copy of the service instead.
+- A version comes from the install path, the package's own `package.json` or
+  `.dist-info`, or the version fixed in an MCP server's settings. No program is
+  run to ask for it.
+- An MCP server without a fixed version is fetched anew at each start, so it is
+  listed as not known. Fix its version to have it checked.
+- Packages from npm and PyPI are looked up. Container images, the packages a
+  package depends on, editors and desktop apps are not.
+- "No known vulnerabilities" means that OSV lists none for that version.
+- `--fail-on` exits with 1 when one is that severe or worse, or has no severity.
 
 ## Record what agents do
 
@@ -805,6 +843,7 @@ program as an enrolled AuthSec host collector. See
 |---|---|
 | `agents` | list running and installed AI agents |
 | `scan` | report agent settings, MCP servers, extensions and risks |
+| `vulnerabilities` | list agents and MCP servers with known vulnerabilities |
 | `catalogue` | list every file a scan may read |
 | `access [AGENT]` | what agents accessed, from the log |
 | `daemon` | follow agents in the foreground; `install`, `status`, `uninstall` manage the service |
@@ -857,7 +896,7 @@ connection is in `~/.config/authsec`.
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | the check failed: a policy has errors, `detect` found a high-severity threat, or `run --enforce` could not confine the agent as its policy asks |
+| 1 | the check failed: a policy has errors, `detect` found a high-severity threat, `vulnerabilities --fail-on` found one that severe, or `run --enforce` could not confine the agent as its policy asks |
 | 2 | wrong usage |
 | 3 | a file or system operation failed |
 | 4 | a remote service refused or could not be reached |
@@ -866,10 +905,10 @@ connection is in `~/.config/authsec`.
 
 ### JSON output
 
-`agents`, `scan`, `access`, `detect`, `policy check` and `cloud agents` take
-`--json`. Each document names its format in `schema`:
-`open-agent-runtime.agents/v1`, `.scan/v1`, `.access/v1`, `.detect/v1`,
-`.policy-check/v1` and `.cloud-agents/v1`.
+`agents`, `scan`, `vulnerabilities`, `access`, `detect`, `policy check` and
+`cloud agents` take `--json`. Each document names its format in `schema`:
+`open-agent-runtime.agents/v1`, `.scan/v1`, `.vulnerabilities/v1`, `.access/v1`,
+`.detect/v1`, `.policy-check/v1` and `.cloud-agents/v1`.
 
 ## Security and limits
 
@@ -877,7 +916,7 @@ connection is in `~/.config/authsec`.
 and headers are kept by name, and command lines and URLs are scrubbed.
 
 **What leaves the machine.** Nothing, except what you turn on: a SIEM, the
-AuthSec console, or the `cloud` commands. `agents` and the daemon look up the
+AuthSec console, `vulnerabilities --online`, or the `cloud` commands. `agents` and the daemon look up the
 model API hosts and the policy's hosts in DNS.
 
 **What enforcement does not cover:**
@@ -949,6 +988,7 @@ make release VERSION=v0.2.0              # dist/: binaries, install.sh, SHA256SU
 | `internal/daemon`, `internal/events`, `internal/control` | the service, its log and its socket |
 | `internal/policy`, `internal/enforce` | the policy format; nftables, cgroups, Landlock, the Claude Code hook, OpenShell |
 | `internal/detect`, `internal/siem`, `internal/access` | detections, SIEM output, access summaries |
+| `internal/vuln` | package versions and the OSV lookup |
 | `internal/cloud` | AWS and Azure agents |
 | `internal/link`, `internal/collector` | the AuthSec console and the host collector |
 
